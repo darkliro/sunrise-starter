@@ -13,13 +13,13 @@
 
 ### Option 0 — No Git? Use the `sunrise-setup` Guided GUI Wizard
 
-Download the `sunrise-setup` binary for Windows, Linux, or macOS from [`darkliro/sunrise-panel/releases`](https://github.com/darkliro/sunrise-panel/releases), double-click it, and follow the 5-step browser wizard:
+Download the release archive for your OS from [`darkliro/sunrise-panel/releases`](https://github.com/darkliro/sunrise-panel/releases), extract it, run `sunrise-setup`, and open the printed loopback URL in your browser. Follow the 5-step wizard:
 
 1. **Profile** — choose Small, Medium, or Expert, plus Vanilla or Modded.
 2. **Plugins** — pick from the 23 native `.smod` plugins with pinned versions and checksums.
 3. **World** — import an existing map or scan a Paper server.
 4. **Configuration** — lossless `server.properties` import plus `sunrise-panel` setup.
-5. **Launch** — start the server from the wizard.
+5. **Provision** — generate the server files and admin token, then run the generated `start-sunrise.sh` (Linux/macOS) or `start-sunrise.bat` (Windows) from the target directory.
 
 No Git repository, terminal, or local Rust toolchain required.
 
