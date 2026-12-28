@@ -11,6 +11,18 @@
 
 ## Quickstart
 
+### Option 0 — No Git? Use the `sunrise-setup` Guided GUI Wizard
+
+Download the `sunrise-setup` binary for Windows, Linux, or macOS from [`darkliro/sunrise-panel/releases`](https://github.com/darkliro/sunrise-panel/releases), double-click it, and follow the 5-step browser wizard:
+
+1. **Profile** — choose Small, Medium, or Expert, plus Vanilla or Modded.
+2. **Plugins** — pick from the 23 native `.smod` plugins with pinned versions and checksums.
+3. **World** — import an existing map or scan a Paper server.
+4. **Configuration** — lossless `server.properties` import plus `sunrise-panel` setup.
+5. **Launch** — start the server from the wizard.
+
+No Git repository, terminal, or local Rust toolchain required.
+
 ### 1. Pick your plugins in `sunrise-server.toml`
 
 The starter manifest is pinned to Sunrise Server `v0.9.0`, SDK `8.2.0`, and a sensible SMP baseline (permissions, economy, essentials, protection, moderation, chat, tab, logging, backups, diagnostics, and `sunrise-panel`).
