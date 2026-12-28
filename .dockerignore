@@ -1,0 +1,14 @@
+.git
+.github
+scripts
+panel.toml
+**/target
+bundle
+dist
+**/*.wasm
+**/mod.wasm
+**/server.properties
+**/secrets
+**/secrets.*
+data
+resources

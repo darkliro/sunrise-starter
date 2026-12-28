@@ -1,0 +1,143 @@
+schema = 1
+
+[server]
+version = "v0.9.0"
+channel = "pinned"
+commit = "608da278572b173ce8ad16035da8e1691347cd08"
+minecraft = "26.3"
+target = "x86_64-unknown-linux-gnu"
+profile = "server"
+game_files = "owner-supplied"
+
+[bridge]
+version = "0.9.1"
+sdk = "8.2.0"
+source = "release"
+commit = ""
+sha256 = "9063597b7b9c19582f4d2bbc321062c6ef896b8128df78af523c2014dc0327ad"
+enabled = true
+
+# Core SMP starter set — add or remove entries from the 23-plugin catalog in README.md.
+# Every plugin is a native Rust .smod (zero WASM), pinned by release SHA-256.
+
+[[plugins]]
+id = "sunrise-perms"
+version = "0.1.0"
+source = "catalog"
+sha256 = "cd402cb80e21d71713092753976ffc862571e921ef3740609c9607a82a0094d5"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-vault"
+version = "0.1.0"
+source = "catalog"
+sha256 = "7bcdd36f276360347a89682863fcf18260ff8e2fc71865cd1726a32c45524a73"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-essentials"
+version = "0.1.0"
+source = "catalog"
+sha256 = "61fa4b638c31d9d3cbe96039a7ffbbc5dab973de21dd4239541fc5f7c71181a5"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-worldguard"
+version = "0.1.0"
+source = "catalog"
+sha256 = "57b9dc3b5eb1087411c7ef66f829738269e615377a897f0355c6699ac17edab6"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-claims"
+version = "0.1.0"
+source = "catalog"
+sha256 = "b4ea12fb8f8c3d1b8c3321b0066fd1794c6915b2830dc4f84c5ada2f84bb1604"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-moderation"
+version = "0.1.0"
+source = "catalog"
+sha256 = "f354494347ebf64a2013afb3a6c28c45337ec3fd89ed2bbd5954c1375b34f7b3"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-chat"
+version = "0.1.0"
+source = "catalog"
+sha256 = "145f9caa4e1e45e31b039bcb5e82465ba226015fbdd3d1bb149590faf6f2812d"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-tab"
+version = "0.1.0"
+source = "catalog"
+sha256 = "99b974066fe59f4f68b0a9782a73010ecb4d3bad9fc014ec1fcada67c40986f8"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-coreprotect"
+version = "0.2.0"
+source = "catalog"
+sha256 = "2cb6f193dbc699ff16fdb3e815c592ee90dad1e62612c201d96727172c130fd0"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-backups"
+version = "0.2.0"
+source = "catalog"
+sha256 = "d1e2ea438631b9056756fd0a956e6a0d142d26c38c41dabd6b296066ca147a1d"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-spark"
+version = "0.2.0"
+source = "catalog"
+sha256 = "ba439bdabc299c52e3a38d8d2095cc581edc9ad6f787aeb7265158fdf1f0f599"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-clearlag"
+version = "0.2.0"
+source = "catalog"
+sha256 = "b7b6f6770ce65bdebcd198f19a32fbad01b64c233e31805b4bd2e65130e85df1"
+commit = ""
+enabled = true
+
+[[plugins]]
+id = "sunrise-watchtower"
+version = "0.1.0"
+source = "catalog"
+sha256 = "840360261e3a99e2ffd29e5fb72a82d52be8a3154ea68bfedc1565922ee370d3"
+commit = ""
+enabled = true
+
+[panel]
+include = true
+version = "0.1.1"
+profile = "web+pwa"
+bind = "127.0.0.1:8130"
+tls = "tailscale"
+allow_public = false
+
+[security]
+require_signatures = true
+require_sha256 = true
+allow_wasm = false
+provenance = "github-oidc"
+sbom = true
+# Replace with trusted ed25519 release signer key IDs.
+signers = ["ed25519:REPLACE_WITH_TRUSTED_RELEASE_SIGNER"]
+offline = false
