@@ -8,6 +8,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 INSTALL_DIR="${SUNRISE_DIR:-/srv/sunrise}"
 PROFILE="${SUNRISE_PROFILE:-smp-core}"
 REMOTE="${SUNRISE_REMOTE:-none}"
+PANEL_PORT="${SUNRISE_PANEL_PORT:-8130}"
 PAPER_DIR=""
 INSTALL_MODS=1
 START=1
@@ -23,6 +24,7 @@ Options:
   --dir DIR             Install directory (default: $SUNRISE_DIR or /srv/sunrise)
   --profile NAME        minimal | smp-core | full-43 (default: $SUNRISE_PROFILE or smp-core)
   --remote MODE         tailscale | playit | cloudflare | none (default: $SUNRISE_REMOTE or none)
+  --panel-port PORT     Local panel port (default: $SUNRISE_PANEL_PORT or 8130)
   --paper DIR           Optional: migrate this Paper directory into <dir>/data first
   --no-install-mods     Skip downloading .smod files (manifest still generated)
   --no-start            Prepare files only; do not launch server/panel
@@ -51,6 +53,11 @@ while [[ $# -gt 0 ]]; do
     --remote)
       [[ $# -ge 2 ]] || { echo "error: --remote requires a mode" >&2; exit 2; }
       REMOTE="$2"
+      shift 2
+      ;;
+    --panel-port)
+      [[ $# -ge 2 ]] || { echo "error: --panel-port requires a value" >&2; exit 2; }
+      PANEL_PORT="$2"
       shift 2
       ;;
     --paper)
@@ -86,6 +93,13 @@ case "$REMOTE" in
   tailscale|playit|cloudflare|none) ;;
   *) echo "error: --remote must be tailscale, playit, cloudflare or none" >&2; exit 2 ;;
 esac
+case "$PANEL_PORT" in
+  ""|*[!0-9]*) echo "error: --panel-port must be a number" >&2; exit 2 ;;
+esac
+if (( PANEL_PORT < 1 || PANEL_PORT > 65535 )); then
+  echo "error: --panel-port must be between 1 and 65535" >&2
+  exit 2
+fi
 case "$INSTALL_DIR" in
   ""|"/") echo "error: refusing unsafe --dir: $INSTALL_DIR" >&2; exit 2 ;;
 esac
@@ -98,7 +112,7 @@ PLAN_INSTALL=()
 [[ "$INSTALL_MODS" -eq 1 ]] && PLAN_INSTALL+=(--install)
 [[ "$DRY_RUN" -eq 1 ]] && PLAN_INSTALL+=(--dry-run)
 
-echo "==> Sunrise quickstart profile=$PROFILE dir=$INSTALL_DIR remote=$REMOTE"
+echo "==> Sunrise quickstart profile=$PROFILE dir=$INSTALL_DIR remote=$REMOTE panel_port=$PANEL_PORT"
 if [[ "$DRY_RUN" -eq 1 ]]; then
   "$SCRIPT_DIR/install-plugins.sh" \
     --profile "$PROFILE" \
@@ -133,7 +147,9 @@ if [[ -n "$PAPER_DIR" ]]; then
 fi
 
 if [[ ! -f "$INSTALL_DIR/panel.toml" ]]; then
-  sed "s|/srv/sunrise|$INSTALL_DIR|g" "$REPO_ROOT/panel.toml.example" > "$INSTALL_DIR/panel.toml"
+  sed -e "s|/srv/sunrise|$INSTALL_DIR|g" \
+      -e "s|127.0.0.1:8130|127.0.0.1:$PANEL_PORT|g" \
+      "$REPO_ROOT/panel.toml.example" > "$INSTALL_DIR/panel.toml"
   chmod 0600 "$INSTALL_DIR/panel.toml"
   echo "==> Wrote $INSTALL_DIR/panel.toml (edit public_origin and paths before exposing it)"
 fi
@@ -165,7 +181,7 @@ EOF
 chmod 0755 "$INSTALL_DIR/start-sunrise.sh"
 
 if [[ "$REMOTE" != "none" ]]; then
-  "$SCRIPT_DIR/setup-remote.sh" "$REMOTE" --panel-port 8130 || true
+  "$SCRIPT_DIR/setup-remote.sh" "$REMOTE" --panel-port "$PANEL_PORT" || true
 fi
 
 echo

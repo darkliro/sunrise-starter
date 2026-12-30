@@ -1,0 +1,52 @@
+{
+  "_comment": "Sunrise SMP one-click egg for Pterodactyl / Pelican v2. Installs the pinned profile plugins and builds the native Rust server and panel.",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-31T00:00:00+00:00",
+  "name": "Sunrise SMP",
+  "author": "darkliro",
+  "description": "Deploy a native Rust Sunrise SMP server with a GitHub-profile plugin set (minimal, smp-core, or full-43) and the sunrise-panel web control plane.",
+  "features": null,
+  "docker_images": {
+    "Debian Bookworm": "ghcr.io/pterodactyl/yolks:debian"
+  },
+  "file_denylist": [],
+  "startup": "bash /mnt/server/egg-start.sh",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"Done\"}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nset -euo pipefail\n\napt-get update\napt-get install -y --no-install-recommends ca-certificates curl git python3 build-essential pkg-config libssl-dev\nrm -rf /var/lib/apt/lists/*\n\nexport HOME=/root\nif ! command -v cargo >/dev/null 2>&1; then\n  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal\nfi\nexport PATH=\"/root/.cargo/bin:$PATH\"\n\nPROFILE=\"${SUNRISE_PROFILE:-smp-core}\"\nSTARTER_REPO=\"${SUNRISE_STARTER_REPO:-https://github.com/darkliro/sunrise-starter.git}\"\nSERVER_DIR=\"/mnt/server\"\nREPO_DIR=\"$SERVER_DIR/sunrise-starter\"\nINSTALL_DIR=\"$SERVER_DIR/sunrise\"\n\nmkdir -p \"$SERVER_DIR\"\ncd \"$SERVER_DIR\"\nif [ -d \"$REPO_DIR/.git\" ]; then\n  git -C \"$REPO_DIR\" fetch --depth 1 origin main\n  git -C \"$REPO_DIR\" reset --hard origin/main\nelse\n  git clone --depth 1 \"$STARTER_REPO\" \"$REPO_DIR\"\nfi\n\nbash \"$REPO_DIR/scripts/quickstart.sh\" --profile \"$PROFILE\" --dir \"$INSTALL_DIR\" --no-start\n\ncurl -fsSL -o /tmp/sunrise-plugin.tar.gz \"https://github.com/darkliro/sunrise-sdk-bridge/releases/download/v0.9.1/sunrise-plugin-v0.9.1-x86_64-unknown-linux-gnu.tar.gz\"\necho \"d55ad37925fed61dee9871a32c9600c2aa24a5f9ded96fc97a508c5effb79347  /tmp/sunrise-plugin.tar.gz\" | sha256sum -c -\ntar -xzf /tmp/sunrise-plugin.tar.gz -C /usr/local/bin sunrise-plugin\nchmod +x /usr/local/bin/sunrise-plugin\nrm -f /tmp/sunrise-plugin.tar.gz\n\nsunrise-plugin server-build \"$INSTALL_DIR/sunrise-server.toml\" --validate-only\nsunrise-plugin server-build \"$INSTALL_DIR/sunrise-server.toml\" --emit-project /tmp/bundle --no-compile\ncargo build --release --manifest-path /tmp/bundle/Cargo.toml --bin sunrise-server\nmkdir -p \"$INSTALL_DIR/bin\"\ncp /tmp/bundle/target/release/sunrise-server \"$INSTALL_DIR/bin/sunrise-server\"\nif [ -f /tmp/bundle/target/release/sunrise-panel ]; then\n  cp /tmp/bundle/target/release/sunrise-panel \"$INSTALL_DIR/bin/sunrise-panel\"\nfi\nrm -rf /tmp/bundle\n\ncat > \"$SERVER_DIR/egg-start.sh\" <<'START'\n#!/bin/bash\nset -euo pipefail\nexport PATH=\"/mnt/server/sunrise/bin:$PATH\"\nexec bash /mnt/server/sunrise/start-sunrise.sh\nSTART\nchmod +x \"$SERVER_DIR/egg-start.sh\"\n\necho \"Sunrise SMP installation complete (profile: $PROFILE).\"\n",
+      "container": "debian:bookworm-slim",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Profile",
+      "description": "Sunrise plugin profile: smp-core (12 plugins, recommended), minimal (6), or full-43 (43).",
+      "env_variable": "SUNRISE_PROFILE",
+      "default_value": "smp-core",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|in:minimal,smp-core,full-43",
+      "field_type": "text"
+    },
+    {
+      "name": "Starter repository",
+      "description": "Git repository used to fetch the Sunrise starter scripts and pinned catalog.",
+      "env_variable": "SUNRISE_STARTER_REPO",
+      "default_value": "https://github.com/darkliro/sunrise-starter.git",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|url",
+      "field_type": "text"
+    }
+  ]
+}
