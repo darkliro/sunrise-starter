@@ -33,8 +33,10 @@ Options:
 
 Binaries:
   sunrise-server and sunrise-panel are resolved from SUNRISE_SERVER_BIN,
-  SUNRISE_PANEL_BIN, PATH, or the install directory. Without them, quickstart
-  still prepares the full tree and start-sunrise.sh for a later launch.
+  SUNRISE_PANEL_BIN, <dir>/bin, or PATH. If missing, quickstart downloads the
+  prebuilt Linux binaries from the latest sunrise-starter GitHub Release into
+  <dir>/bin (SHA-256 verified against SHA256SUMS.txt when available). Without
+  a release or network, quickstart still prepares the tree and a later launch.
 EOF
 }
 
@@ -120,7 +122,8 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     --base "$REPO_ROOT/sunrise-server.toml" \
     --out "$INSTALL_DIR" \
     "${PLAN_INSTALL[@]}"
-  echo "dry-run: would create $INSTALL_DIR/{data,logs}, panel.toml, start-sunrise.sh"
+  echo "dry-run: would create $INSTALL_DIR/{data,logs,bin}, panel.toml, start-sunrise.sh"
+  bash "$SCRIPT_DIR/fetch-binaries.sh" --bin-dir "$INSTALL_DIR/bin" --dry-run
   echo "dry-run: would configure remote=$REMOTE"
   [[ -n "$PAPER_DIR" ]] && echo "dry-run: would migrate Paper directory $PAPER_DIR"
   exit 0
@@ -131,6 +134,14 @@ mkdir -p "$INSTALL_DIR" "$INSTALL_DIR/data" "$INSTALL_DIR/logs"
 INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
 
 cp "$REPO_ROOT/catalog.json" "$INSTALL_DIR/catalog.json"
+
+install -m 0755 "$SCRIPT_DIR/fetch-binaries.sh" "$INSTALL_DIR/fetch-binaries.sh"
+if [[ -z "${SUNRISE_SERVER_BIN:-}" && ! -x "$INSTALL_DIR/bin/sunrise-server" ]] || \
+   [[ -z "${SUNRISE_PANEL_BIN:-}" && ! -x "$INSTALL_DIR/bin/sunrise-panel" ]]; then
+  if [[ -z "$(command -v sunrise-server || true)" || -z "$(command -v sunrise-panel || true)" ]]; then
+    bash "$INSTALL_DIR/fetch-binaries.sh" --bin-dir "$INSTALL_DIR/bin"
+  fi
+fi
 
 "$SCRIPT_DIR/install-plugins.sh" \
   --profile "$PROFILE" \
@@ -163,17 +174,30 @@ cat > "$INSTALL_DIR/start-sunrise.sh" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 DIR=$(printf '%q' "$INSTALL_DIR")
-PANEL_BIN="\${SUNRISE_PANEL_BIN:-}"
-SERVER_BIN="\${SUNRISE_SERVER_BIN:-}"
-[[ -n "\$PANEL_BIN" ]] || PANEL_BIN="\$(command -v sunrise-panel || true)"
-[[ -n "\$SERVER_BIN" ]] || SERVER_BIN="\$(command -v sunrise-server || true)"
+
+resolve_bins() {
+  PANEL_BIN="\${SUNRISE_PANEL_BIN:-}"
+  SERVER_BIN="\${SUNRISE_SERVER_BIN:-}"
+  [[ -n "\$PANEL_BIN" ]] || { [[ -x "\$DIR/bin/sunrise-panel" ]] && PANEL_BIN="\$DIR/bin/sunrise-panel"; }
+  [[ -n "\$PANEL_BIN" ]] || PANEL_BIN="\$(command -v sunrise-panel || true)"
+  [[ -n "\$SERVER_BIN" ]] || { [[ -x "\$DIR/bin/sunrise-server" ]] && SERVER_BIN="\$DIR/bin/sunrise-server"; }
+  [[ -n "\$SERVER_BIN" ]] || SERVER_BIN="\$(command -v sunrise-server || true)"
+}
+
+resolve_bins
+if [[ -z "\$SERVER_BIN" || ( -z "\$PANEL_BIN" && -f "\$DIR/panel.toml" ) ]]; then
+  if [[ -x "\$DIR/fetch-binaries.sh" ]]; then
+    "\$DIR/fetch-binaries.sh" --bin-dir "\$DIR/bin"
+    resolve_bins
+  fi
+fi
 if [[ -n "\$PANEL_BIN" && -f "\$DIR/panel.toml" ]]; then
- "\$PANEL_BIN" serve --config "\$DIR/panel.toml" >"\$DIR/logs/panel.log" 2>&1 &
+  "\$PANEL_BIN" serve --config "\$DIR/panel.toml" >"\$DIR/logs/panel.log" 2>&1 &
   PANEL_PID=\$!
   trap 'kill "\$PANEL_PID" 2>/dev/null || true' EXIT INT TERM
 fi
 if [[ -z "\$SERVER_BIN" ]]; then
-  echo "sunrise-server not found; build it with docker compose or GitHub Actions and place it on PATH" >&2
+  echo "sunrise-server not found; prebuilt download from https://github.com/darkliro/sunrise-starter/releases/latest/download unavailable. Build it with docker compose or GitHub Actions and place it in \$DIR/bin or on PATH" >&2
   exit 127
 fi
 exec "\$SERVER_BIN" --dir "\$DIR/data" run
@@ -195,12 +219,16 @@ if [[ "$START" -ne 1 ]]; then
   exit 0
 fi
 
-SERVER_BIN="${SUNRISE_SERVER_BIN:-$(command -v sunrise-server || true)}"
-PANEL_BIN="${SUNRISE_PANEL_BIN:-$(command -v sunrise-panel || true)}"
+SERVER_BIN="${SUNRISE_SERVER_BIN:-}"
+[[ -n "$SERVER_BIN" ]] || { [[ -x "$INSTALL_DIR/bin/sunrise-server" ]] && SERVER_BIN="$INSTALL_DIR/bin/sunrise-server"; }
+[[ -n "$SERVER_BIN" ]] || SERVER_BIN="$(command -v sunrise-server || true)"
+PANEL_BIN="${SUNRISE_PANEL_BIN:-}"
+[[ -n "$PANEL_BIN" ]] || { [[ -x "$INSTALL_DIR/bin/sunrise-panel" ]] && PANEL_BIN="$INSTALL_DIR/bin/sunrise-panel"; }
+[[ -n "$PANEL_BIN" ]] || PANEL_BIN="$(command -v sunrise-panel || true)"
 if [[ -z "$SERVER_BIN" ]]; then
   echo
   echo "sunrise-server binary not found; files are ready. Build the bundle (docker compose build / GitHub Actions),"
-  echo "place bin/sunrise-server + bin/sunrise-panel on PATH, then run: $INSTALL_DIR/start-sunrise.sh"
+  echo "place bin/sunrise-server + bin/sunrise-panel in $INSTALL_DIR/bin or on PATH, then run: $INSTALL_DIR/start-sunrise.sh"
   exit 0
 fi
 

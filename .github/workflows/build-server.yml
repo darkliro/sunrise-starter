@@ -7,6 +7,20 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Plugin profile packaged with the binaries
+        type: choice
+        options: [smp-core, minimal, full-43]
+        default: smp-core
+      publish_release:
+        description: Publish binaries and SHA256SUMS.txt to a GitHub Release
+        type: boolean
+        default: true
+      release_tag:
+        description: Release tag used for workflow_dispatch (must start with v)
+        type: string
+        default: v0.9.0
 
 permissions:
   contents: read
@@ -16,41 +30,58 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SUNRISE_MANIFEST: sunrise-server.toml
-  SUNRISE_TARGET: x86_64-unknown-linux-gnu
-  SUNRISE_CLI_URL: https://github.com/darkliro/sunrise-sdk-bridge/releases/download/v0.9.1/sunrise-plugin-v0.9.1-x86_64-unknown-linux-gnu.tar.gz
-  SUNRISE_CLI_SHA256: d55ad37925fed61dee9871a32c9600c2aa24a5f9ded96fc97a508c5effb79347
-  RUSTUP_TOOLCHAIN: "1.88.0"
   CARGO_BUILD_JOBS: "2"
+  RUST_TOOLCHAIN: "1.99.1"
+  SUNRISE_SERVER_REPO: sunrise-org/sunrise
+  SUNRISE_SERVER_COMMIT: 2e72a24a7af396ec5b283b727dcf5942c5398c6c
+  SUNRISE_PANEL_REPO: darkliro/sunrise-panel
+  SUNRISE_PANEL_COMMIT: 2bd8029b3cbd0dd2a6e30a92ceaf943b262ce55f
+  SUNRISE_SDK_BRIDGE_REPO: darkliro/sunrise-sdk-bridge
+  SUNRISE_SDK_BRIDGE_COMMIT: c0b34025ceb3f600b7d53963fe9b15e48b016afa
+  SUNRISE_MANIFEST: sunrise-server.toml
 
 jobs:
   verify:
-    name: Validate manifest
+    name: Validate manifests and profiles
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Install pinned sunrise-plugin CLI (SHA-256 checked)
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.SUNRISE_SDK_BRIDGE_REPO }}
+          ref: ${{ env.SUNRISE_SDK_BRIDGE_COMMIT }}
+          path: .tools/sunrise-sdk-bridge
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Build pinned sunrise-plugin CLI from source
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL -o "${RUNNER_TEMP}/sunrise-plugin.tar.gz" "${SUNRISE_CLI_URL}"
-          echo "${SUNRISE_CLI_SHA256}  ${RUNNER_TEMP}/sunrise-plugin.tar.gz" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/sunrise-plugin.tar.gz" -C /usr/local/bin sunrise-plugin
-          chmod +x /usr/local/bin/sunrise-plugin
-          sunrise-plugin --version
-      - name: Validate pinned 43-plugin catalog and profiles
+          CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/.tools/cli-target" \
+            cargo build --release --locked \
+              --manifest-path .tools/sunrise-sdk-bridge/crates/sunrise-plugin-cli/Cargo.toml \
+              --bin sunrise-plugin
+          echo "${GITHUB_WORKSPACE}/.tools/cli-target/release" >> "${GITHUB_PATH}"
+          "${GITHUB_WORKSPACE}/.tools/cli-target/release/sunrise-plugin" --version
+      - name: Validate shell scripts and profile manifests
         shell: bash
         run: |
           set -euo pipefail
-          bash -n scripts/*.sh
+          bash -n install.sh scripts/*.sh
           for profile in minimal smp-core full-43; do
             ./scripts/install-plugins.sh --profile "$profile" --out "/tmp/sunrise-$profile"
             sunrise-plugin server-build "/tmp/sunrise-$profile/sunrise-server.toml" --validate-only >/dev/null
           done
-      - name: Validate strict manifest and zero-WASM policy
-        run: sunrise-plugin server-build "${SUNRISE_MANIFEST}" --validate-only > validate.json
-      - name: Emit deterministic build plan
-        run: sunrise-plugin server-build "${SUNRISE_MANIFEST}" --plan --relock > build-plan.json
+      - name: Validate strict manifest and emit deterministic build plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          sunrise-plugin server-build "${SUNRISE_MANIFEST}" --validate-only > validate.json
+          sunrise-plugin server-build "${SUNRISE_MANIFEST}" --plan --relock > build-plan.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sunrise-build-plan
@@ -59,164 +90,257 @@ jobs:
             build-plan.json
           if-no-files-found: error
 
-  build:
-    name: Build native bundle (${{ matrix.target }})
+  build-server:
+    name: Build sunrise-server (${{ matrix.target }})
     needs: verify
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
-    permissions:
-      contents: read
-    env:
-      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.SUNRISE_SERVER_REPO }}
+          ref: ${{ env.SUNRISE_SERVER_COMMIT }}
+          path: sunrise-src
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: "1.88.0"
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ matrix.target }}
       - name: Install cross-linker for aarch64
         if: matrix.target == 'aarch64-unknown-linux-gnu'
+        shell: bash
         run: |
-          sudo dpkg --add-architecture arm64
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "${GITHUB_ENV}"
+          echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "${GITHUB_ENV}"
+          echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar" >> "${GITHUB_ENV}"
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            bundle/target
-          key: sunrise-${{ matrix.target }}-${{ hashFiles('sunrise-server.toml', 'sunrise-server.lock', 'bundle/Cargo.lock') }}-${{ env.RUSTUP_TOOLCHAIN }}
+            sunrise-src/target
+          key: sunrise-server-${{ matrix.target }}-${{ hashFiles('sunrise-src/Cargo.lock') }}-${{ env.RUST_TOOLCHAIN }}
           restore-keys: |
-            sunrise-${{ matrix.target }}-
-      - name: Install pinned sunrise-plugin CLI (SHA-256 checked)
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL -o "${RUNNER_TEMP}/sunrise-plugin.tar.gz" "${SUNRISE_CLI_URL}"
-          echo "${SUNRISE_CLI_SHA256}  ${RUNNER_TEMP}/sunrise-plugin.tar.gz" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/sunrise-plugin.tar.gz" -C /usr/local/bin sunrise-plugin
-          chmod +x /usr/local/bin/sunrise-plugin
-      - name: Validate manifest and emit native project
-        run: |
-          set -euo pipefail
-          sunrise-plugin server-build "${SUNRISE_MANIFEST}" --validate-only > validate.json
-          sunrise-plugin server-build "${SUNRISE_MANIFEST}" --emit-project bundle --no-compile > emit.json
-      - name: Build native server bundle (zero WASM)
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo generate-lockfile --manifest-path bundle/Cargo.toml
-          cargo build --release --locked --manifest-path bundle/Cargo.toml \
-            --target "${TARGET}" --bin sunrise-server
-      - name: Package checksums, manifest, and archive
+            sunrise-server-${{ matrix.target }}-
+      - name: Build sunrise-server from pinned Sunrise commit
         shell: bash
         env:
-          MANIFEST_PATH: ${{ env.SUNRISE_MANIFEST }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          rm -rf dist
-          mkdir -p dist/bin
-          cp "bundle/target/${TARGET}/release/sunrise-server" dist/bin/sunrise-server
-          if [[ -f "bundle/target/${TARGET}/release/sunrise-panel" ]]; then
-            cp "bundle/target/${TARGET}/release/sunrise-panel" dist/bin/sunrise-panel
+          cargo build --release --locked \
+            --manifest-path sunrise-src/Cargo.toml \
+            --target "${TARGET}" \
+            -p sunrise-server --bin sunrise-server
+          bin="sunrise-src/target/${TARGET}/release/sunrise-server"
+          test -x "${bin}"
+          file "${bin}"
+          if [[ "${TARGET}" == "x86_64-unknown-linux-gnu" ]]; then
+            "${bin}" --version || true
           fi
-          cp bundle/manifest.sha256 dist/manifest.sha256
-          if [ -n "$(find dist bundle -type f \( -iname '*.wasm' -o -name 'mod.wasm' \) -print -quit)" ]; then
-            echo "forbidden WASM artifact detected" >&2
-            exit 5
-          fi
-          (cd dist && sha256sum bin/* manifest.sha256 > SHA256SUMS)
-          python3 - <<'PY'
-          import json, os, pathlib
-
-          dist = pathlib.Path("dist")
-          manifest_sha = (dist / "manifest.sha256").read_text().split()[0]
-          files = {}
-          for line in (dist / "SHA256SUMS").read_text().splitlines():
-              digest, name = line.split(None, 1)
-              files[name.strip()] = digest
-          payload = {
-              "schema": 1,
-              "generator": "sunrise-plugin server-build",
-              "manifest_sha256": manifest_sha,
-              "manifest_path": os.environ["MANIFEST_PATH"],
-              "target": os.environ["TARGET"],
-              "files": files,
-              "binary_sha256": files["bin/sunrise-server"],
-              "wasm_present": False,
-          }
-          (dist / "sunrise-server.manifest.json").write_text(
-              json.dumps(payload, indent=2, sort_keys=True) + "\n"
-          )
-          PY
-          archive="sunrise-server-${TARGET}.tar.gz"
-          tar -czf "dist/${archive}" -C dist bin manifest.sha256 SHA256SUMS sunrise-server.manifest.json
-          (cd dist && sha256sum "${archive}" >> SHA256SUMS && sha256sum -c SHA256SUMS)
+          mkdir -p dist
+          cp "${bin}" "dist/sunrise-server-${TARGET}"
+          chmod 0755 "dist/sunrise-server-${TARGET}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sunrise-native-${{ matrix.target }}
-          path: dist/
+          name: sunrise-server-${{ matrix.target }}
+          path: dist/sunrise-server-${{ matrix.target }}
           if-no-files-found: error
 
-  attest:
-    name: Attest release bundle (${{ matrix.target }})
-    needs: build
+  build-panel:
+    name: Build sunrise-panel (${{ matrix.target }})
+    needs: verify
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.SUNRISE_PANEL_REPO }}
+          ref: ${{ env.SUNRISE_PANEL_COMMIT }}
+          path: panel-src
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+      - name: Install cross compiler for aarch64
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "${GITHUB_ENV}"
+          echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "${GITHUB_ENV}"
+          echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar" >> "${GITHUB_ENV}"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            panel-src/target
+          key: sunrise-panel-${{ matrix.target }}-${{ hashFiles('panel-src/Cargo.lock') }}-${{ env.RUST_TOOLCHAIN }}
+          restore-keys: |
+            sunrise-panel-${{ matrix.target }}-
+      - name: Build sunrise-panel from pinned panel commit
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          # rusqlite is built with the bundled feature, so only a C compiler is needed.
+          cargo build --release --locked \
+            --manifest-path panel-src/Cargo.toml \
+            --target "${TARGET}" \
+            --bin sunrise-panel
+          bin="panel-src/target/${TARGET}/release/sunrise-panel"
+          test -x "${bin}"
+          file "${bin}"
+          mkdir -p dist
+          cp "${bin}" "dist/sunrise-panel-${TARGET}"
+          chmod 0755 "dist/sunrise-panel-${TARGET}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sunrise-panel-${{ matrix.target }}
+          path: dist/sunrise-panel-${{ matrix.target }}
+          if-no-files-found: error
+
+  package:
+    name: Package binaries and checksums
+    needs: [build-server, build-panel]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Generate selected profile manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/install-plugins.sh --profile "${PROFILE}" --out profile
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: sunrise-native-${{ matrix.target }}
-          path: dist
+          pattern: sunrise-server-*
+          path: artifacts
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: sunrise-panel-*
+          path: artifacts
+          merge-multiple: true
+      - name: Assemble release assets and SHA256SUMS.txt
+        shell: bash
+        env:
+          PROFILE: ${{ inputs.profile || 'smp-core' }}
+        run: |
+          set -euo pipefail
+          rm -rf release stage
+          mkdir -p release stage
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            server_src="artifacts/sunrise-server-${target}"
+            panel_src="artifacts/sunrise-panel-${target}"
+            test -f "${server_src}"
+            test -f "${panel_src}"
+            cp "${server_src}" "release/sunrise-server-${target}"
+            cp "${panel_src}" "release/sunrise-panel-${target}"
+            chmod 0755 "release/sunrise-server-${target}" "release/sunrise-panel-${target}"
+
+            # Tarball layouts keep bin/sunrise-server and bin/sunrise-panel ready to unpack.
+            rm -rf stage/server stage/panel
+            mkdir -p stage/server/bin stage/panel/bin
+            cp "${server_src}" stage/server/bin/sunrise-server
+            cp profile/sunrise-server.toml stage/server/sunrise-server.toml
+            cp profile/sunrise-mods.txt stage/server/sunrise-mods.txt
+            cp catalog.json stage/server/catalog.json
+            chmod 0755 stage/server/bin/sunrise-server
+            tar -czf "release/sunrise-server-${target}.tar.gz" -C stage/server .
+
+            cp "${panel_src}" stage/panel/bin/sunrise-panel
+            cp panel.toml.example stage/panel/panel.toml.example
+            chmod 0755 stage/panel/bin/sunrise-panel
+            tar -czf "release/sunrise-panel-${target}.tar.gz" -C stage/panel .
+          done
+          (
+            cd release
+            sha256sum sunrise-server-* sunrise-panel-* > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          find release -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort
       - name: Verify checksums before signing
-        run: cd dist && sha256sum -c SHA256SUMS
+        shell: bash
+        run: cd release && sha256sum -c SHA256SUMS.txt
       - name: Create GitHub build provenance attestation
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh attestation create "dist/sunrise-server-${{ matrix.target }}.tar.gz" --repo "${GITHUB_REPOSITORY}"
+        run: |
+          set -euo pipefail
+          for artifact in release/*.tar.gz; do
+            gh attestation create "${artifact}" --repo "${GITHUB_REPOSITORY}"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sunrise-release
+          path: release/
+          if-no-files-found: error
 
   release:
     name: Publish GitHub release
-    needs: attest
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: sunrise-native-*
-          path: dist
-      - name: Collect archives and verify checksums
+          name: sunrise-release
+          path: release
+      - name: Verify checksums
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p release
-          for dir in dist/sunrise-native-*; do
-            (cd "${dir}" && sha256sum -c SHA256SUMS)
-            cp "${dir}"/sunrise-server-*.tar.gz release/
-          done
-          (cd release && sha256sum sunrise-server-*.tar.gz > SHA256SUMS && sha256sum -c SHA256SUMS)
+        run: cd release && sha256sum -c SHA256SUMS.txt
       - name: Publish release assets
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        shell: bash
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          gh release view "${TAG}" >/dev/null 2>&1 || gh release create "${TAG}" --title "Sunrise Server ${TAG}" --generate-notes
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${INPUT_TAG:-v0.9.0}"
+          else
+            TAG="${REF_NAME}"
+          fi
+          [[ "${TAG}" == v* ]] || { echo "error: release tag must start with v: ${TAG}" >&2; exit 1; }
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+              gh release create "${TAG}" --target "${HEAD_SHA}" --title "Sunrise Starter ${TAG}" --generate-notes
+            else
+              gh release create "${TAG}" --title "Sunrise Starter ${TAG}" --generate-notes
+            fi
+          fi
           gh release upload "${TAG}" release/* --clobber
+          echo "Published ${TAG}: https://github.com/${GH_REPO}/releases/tag/${TAG}"

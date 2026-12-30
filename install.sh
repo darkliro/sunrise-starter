@@ -174,6 +174,7 @@ if [[ -z "$REPO_ROOT" ]]; then
     echo "dir: $INSTALL_DIR"
     echo "panel port: $PANEL_PORT"
     echo "dry-run: would clone $REPO_URL and run scripts/quickstart.sh --profile $PROFILE --dir $INSTALL_DIR --no-start --panel-port $PANEL_PORT"
+    echo "dry-run: would download prebuilt sunrise-server/sunrise-panel from ${SUNRISE_RELEASE_URL:-https://github.com/darkliro/sunrise-starter/releases/latest/download} into $INSTALL_DIR/bin (SHA-256 verified against SHA256SUMS.txt when available)"
     if [[ "$ACCESS" != "local" ]]; then
       echo "dry-run: would run scripts/setup-remote.sh $ACCESS --panel-port $PANEL_PORT"
     fi
@@ -222,11 +223,11 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ -x "$INSTALL_DIR/start-sunrise.sh" ]] && command -v sunrise-server >/dev/null 2>&1; then
+if [[ -x "$INSTALL_DIR/start-sunrise.sh" ]] && { [[ -x "$INSTALL_DIR/bin/sunrise-server" ]] || command -v sunrise-server >/dev/null 2>&1; }; then
   echo "==> Starting sunrise-server and sunrise-panel"
   exec "$INSTALL_DIR/start-sunrise.sh"
 fi
 
-echo "sunrise-server binary not found on PATH yet."
-echo "Build it with 'docker compose build' or a GitHub Actions release, then run:"
+echo "sunrise-server binary not found yet (prebuilt release download unavailable)."
+echo "Build it with 'docker compose build' or place sunrise-server and sunrise-panel in $INSTALL_DIR/bin, then run:"
 echo "  $INSTALL_DIR/start-sunrise.sh"
