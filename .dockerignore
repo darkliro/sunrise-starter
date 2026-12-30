@@ -1,6 +1,5 @@
 .git
 .github
-scripts
 panel.toml
 **/target
 bundle
@@ -12,3 +11,7 @@ dist
 **/secrets.*
 data
 resources
+sunrise-mods
+sunrise-mods.txt
+.sunrise
+**/*.tmp

@@ -1,0 +1,23 @@
+[Unit]
+Description=Sunrise SMP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sunrise
+Group=sunrise
+WorkingDirectory=__INSTALL_DIR__
+ExecStart=/usr/local/bin/sunrise-server --dir __INSTALL_DIR__/data run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=180
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=__INSTALL_DIR__/data
+
+[Install]
+WantedBy=multi-user.target

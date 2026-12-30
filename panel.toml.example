@@ -1,15 +1,18 @@
-# sunrise-panel v0.1.1 configuration — copy to panel.toml and edit.
+# sunrise-panel v0.2.3 configuration — copy to panel.toml and edit.
 #
 # Authentication is fail-closed:
 #   - Loopback (127.0.0.1) requests are only trusted with explicit `--dev` (local read-only dev identity).
 #   - Tailscale clients are identified exclusively via the local tailscaled LocalAPI WhoIs socket.
 #   - Bearer tokens are read-only and issued locally:
-#       sunrise-panel token issue --read-only --name admin --data-dir data
+#       sunrise-panel token issue --read-only --name admin --data-dir data/panel
 #     Never expose the panel on a public interface; keep it on loopback behind
 #     Tailscale Serve (`tailscale serve --bg 8130`) or a tailnet address.
+#
+# Relative paths below resolve relative to this panel.toml file. The default
+# layout matches /srv/sunrise (quickstart.sh) and the Docker Compose mounts.
 
 bind = "127.0.0.1:8130"
-data_dir = "data"
+data_dir = "/srv/sunrise/data/panel"
 dev_mode = false
 
 # Tailscale LocalAPI WhoIs — identity is resolved from this Unix socket only.
@@ -22,12 +25,16 @@ tls_terminated = true
 # External link allowlist for plugin panel descriptors (https only).
 external_link_hosts = ["github.com"]
 
-# Optional server data / plugin config roots for Player 360 and file views.
+# Server data / plugin config roots for Player 360, console and file views.
 server_data_root = "/srv/sunrise/data"
 config_root = "/srv/sunrise"
 
-# Optional 23-plugin catalog path (defaults to the embedded catalog).
-# plugin_catalog_path = "catalog.json"
+# Pinned 43-plugin Production catalog (SDK v8.2.0, bridge v0.9.3).
+plugin_catalog_path = "catalog.json"
+catalog_online = true
+
+# Graceful supervisor stop timeout (matches sunrise-server stop_grace_period).
+stop_timeout_secs = 120
 
 # Resource pack manager external fetch is off by default (fail-closed).
 resourcepack_external_fetch = false
@@ -39,3 +46,10 @@ resourcepack_external_hosts = []
 
 # Optional crash report directory for Server Doctor.
 # crash_dir = "/srv/sunrise/crash-reports"
+
+# The local SMP server managed by the panel (supervisor argv: --dir <dir> run).
+[[servers]]
+id = "smp-main"
+name = "Sunrise SMP"
+dir = "/srv/sunrise/data"
+port = 25565

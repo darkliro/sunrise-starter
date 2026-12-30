@@ -8,6 +8,7 @@ services:
         RUNTIME_IMAGE: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
         SUNRISE_PLUGIN_URL: https://github.com/darkliro/sunrise-sdk-bridge/releases/download/v0.9.1/sunrise-plugin-v0.9.1-x86_64-unknown-linux-gnu.tar.gz
         SUNRISE_PLUGIN_SHA256: d55ad37925fed61dee9871a32c9600c2aa24a5f9ded96fc97a508c5effb79347
+        SUNRISE_PROFILE: ${SUNRISE_PROFILE:-smp-core}
     image: sunrise-server:local
     restart: unless-stopped
     user: "10001:10001"
@@ -16,11 +17,32 @@ services:
       - /tmp
     environment:
       SUNRISE_RESOURCES: /opt/sunrise/resources
-      SUNRISE_DATA: /data
+      SUNRISE_DATA: /srv/sunrise/data
+      SUNRISE_PROFILE: ${SUNRISE_PROFILE:-smp-core}
     volumes:
-      - ./data:/data
+      - ./data:/srv/sunrise/data
       - ./resources:/opt/sunrise/resources:ro
     ports:
       - "25565:25565/tcp"
-      - "127.0.0.1:8130:8130/tcp"
     stop_grace_period: 180s
+
+  sunrise-panel:
+    image: sunrise-server:local
+    restart: unless-stopped
+    depends_on:
+      - sunrise-server
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    entrypoint: ["/opt/sunrise/bin/sunrise-panel"]
+    command: ["serve", "--config", "/srv/sunrise/panel.toml"]
+    environment:
+      SUNRISE_DATA: /srv/sunrise/data
+    volumes:
+      - ./data:/srv/sunrise/data
+      - ./panel.toml.example:/srv/sunrise/panel.toml:ro
+      - ./catalog.json:/srv/sunrise/catalog.json:ro
+    ports:
+      - "127.0.0.1:8130:8130/tcp"
+    stop_grace_period: 30s

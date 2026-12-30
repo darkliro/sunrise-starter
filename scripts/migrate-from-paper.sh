@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Safe 5-minute Paper -> Sunrise migration helper.
+# Safe 3-minute Paper -> Sunrise migration helper.
 # Read-only source, dry-run first, explicit confirmation, SHA-256 ledger, rollback command.
 set -euo pipefail
 
@@ -59,7 +59,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 command -v sunrise-plugin >/dev/null 2>&1 || {
-  echo "error: sunrise-plugin not found on PATH (install sunrise-sdk-bridge v0.9.1)" >&2
+  echo "error: sunrise-plugin not found on PATH (install sunrise-sdk-bridge v0.9.3)" >&2
   exit 127
 }
 

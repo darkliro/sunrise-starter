@@ -38,6 +38,15 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/sunrise-plugin.tar.gz" -C /usr/local/bin sunrise-plugin
           chmod +x /usr/local/bin/sunrise-plugin
           sunrise-plugin --version
+      - name: Validate pinned 43-plugin catalog and profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/*.sh
+          for profile in minimal smp-core full-43; do
+            ./scripts/install-plugins.sh --profile "$profile" --out "/tmp/sunrise-$profile"
+            sunrise-plugin server-build "/tmp/sunrise-$profile/sunrise-server.toml" --validate-only >/dev/null
+          done
       - name: Validate strict manifest and zero-WASM policy
         run: sunrise-plugin server-build "${SUNRISE_MANIFEST}" --validate-only > validate.json
       - name: Emit deterministic build plan

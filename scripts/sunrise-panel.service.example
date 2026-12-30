@@ -1,0 +1,23 @@
+[Unit]
+Description=Sunrise panel (zero-tax control plane)
+After=network-online.target sunrise-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sunrise
+Group=sunrise
+WorkingDirectory=__INSTALL_DIR__
+ExecStart=/usr/local/bin/sunrise-panel serve --config __INSTALL_DIR__/panel.toml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=__INSTALL_DIR__/data
+
+[Install]
+WantedBy=multi-user.target

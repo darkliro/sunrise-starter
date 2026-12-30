@@ -1,191 +1,336 @@
-# Sunrise Starter
+# Sunrise Starter — SMP 1-clic
 
 [![Use this template](https://img.shields.io/badge/Use%20this%20template-sunrise--starter-2ea44f?logo=github)](https://github.com/darkliro/sunrise-starter/generate)
 
-**One-click starter template** for a native Rust **Sunrise Minecraft server** — pick your plugins, build a zero-WASM native bundle in GitHub Actions or Docker, and optionally migrate an existing Paper server in about five minutes.
+**Starter Pack SMP 1-clic** pour un serveur Minecraft **Sunrise** natif en Rust : SDK plugins **`v8.2.0`**, bridge **`v0.9.3`**, **43 plugins Production** épinglés par SHA-256, **`sunrise-panel` v0.2.3** branché sur `catalog.json`, et trois modes de déploiement prêts à l'emploi — **Docker Compose**, **NUC / Linux bare-metal**, ou **GitHub Actions + release**.
 
-> [!TIP]
-> Click **Use this template → Create a new repository** on GitHub, commit your plugin choices, and let the workflow build your server. No Rust toolchain needed on your admin host.
+> Zéro WASM. Zéro Java. Zéro Rust à installer sur l'hôte si vous passez par Docker ou GitHub Actions.
 
 ---
 
-## Quickstart
+## Profils 1-clic
 
-### Option 0 — No Git? Use the `sunrise-setup` Guided GUI Wizard
+Choisissez un profil via `SUNRISE_PROFILE` ou `--profile` :
 
-Download the release archive for your OS from [`darkliro/sunrise-panel/releases`](https://github.com/darkliro/sunrise-panel/releases), extract it, run `sunrise-setup`, and open the printed loopback URL in your browser. Follow the 5-step wizard:
+| Profil | Plugins | Contenu |
+| --- | --- | --- |
+| `minimal` | 6 | `vault`, `perms`, `essentials`, `worldguard`, `claims`, `moderation` — base économique + protection + modération |
+| `smp-core` | 12 | `minimal` + `chat`, `tab`, `coreprotect`, `backups`, `spark`, `watchtower` — **profil par défaut** |
+| `full-43` | 43 | Tous les plugins Production du catalogue (soak 43/43 validé) |
 
-1. **Profile** — choose Small, Medium, or Expert, plus Vanilla or Modded.
-2. **Plugins** — pick from the 23 native `.smod` plugins with pinned versions and checksums.
-3. **World** — import an existing map or scan a Paper server.
-4. **Configuration** — lossless `server.properties` import plus `sunrise-panel` setup.
-5. **Provision** — generate the server files and admin token, then run the generated `start-sunrise.sh` (Linux/macOS) or `start-sunrise.bat` (Windows) from the target directory.
+Les profils sont générés depuis [`catalog.json`](catalog.json) :
 
-No Git repository, terminal, or local Rust toolchain required.
+```sh
+# Voir les profils
+./scripts/install-plugins.sh --list
 
-### 1. Pick your plugins in `sunrise-server.toml`
+# Générer uniquement le manifeste pour un profil
+SUNRISE_PROFILE=smp-core ./scripts/install-plugins.sh --out .
 
-The starter manifest is pinned to Sunrise Server `v0.9.0`, SDK `8.2.0`, and a sensible SMP baseline (permissions, economy, essentials, protection, moderation, chat, tab, logging, backups, diagnostics, and `sunrise-panel`).
+# Télécharger et vérifier les .smod (SHA-256 + confinement strict, aucun symlink/traversal)
+./scripts/install-plugins.sh --profile full-43 --install --mods-dir /srv/sunrise/data/sunrise-mods
 
-- Add or remove `[[plugins]]` entries from the **23-plugin catalog** below (each entry has a pinned version + SHA-256).
-- Replace `security.signers = ["ed25519:REPLACE_WITH_TRUSTED_RELEASE_SIGNER"]` with your trusted release signer key IDs.
-- Validate locally if you have the CLI:
+# Vérifier une installation existante
+./scripts/install-plugins.sh --profile smp-core --verify --mods-dir /srv/sunrise/data/sunrise-mods
+```
 
-  ```sh
-  sunrise-plugin server-build sunrise-server.toml --validate-only
-  ```
+Le script `scripts/install-plugins.sh` (moteur `scripts/install_plugins.py`) :
 
-### 2. Build with GitHub Actions or Docker
+- valide le schéma du catalogue (`schema_version = 1`, SDK `v8.2.0`, bridge `0.9.3`, 43 entrées pour `full-43`) ;
+- n'accepte que des IDs `[a-z0-9-]`, des versions semver, des SHA-256 hexadécimaux 64 caractères et des URLs HTTPS `github.com/.../*.smod` ;
+- dérive tous les noms de fichiers du **ID validé uniquement**, refuse les répertoires/fichiers symlinks et toute sortie du dossier `--mods-dir` ;
+- télécharge dans un fichier temporaire du dossier cible, vérifie le SHA-256 du catalogue, puis remplace atomiquement le `.smod` ;
+- génère `sunrise-server.toml` (bloc `[[plugins]]`) et `sunrise-mods.txt` (`mod.<id>:true`).
 
-**GitHub Actions (recommended, zero local Rust).** Push to `main` to validate and build native `x86_64` / `aarch64` bundles; push a `v*` tag to attach the verified tarballs, `SHA256SUMS`, provenance attestation, and release assets.
+### Cohabitation des commandes (`CommandConflictPolicy::SkipDuplicates`)
+
+Le bridge `v0.9.3` résout les 12 collisions entre `essentials`, `vault`, `moderation` et `chat` avec `CommandConflictPolicy::SkipDuplicates` (le défaut SDK `Reject` reste inchangé) :
+
+- `sunrise-vault` conserve `bal`/`balance`, `pay`, `eco` (doublons `essentials` ignorés) ;
+- `sunrise-moderation` conserve `ban`, `tempban`, `unban`, `mute`, `unmute`, `kick` ;
+- `sunrise-chat` conserve `msg` (`m`), `reply` (`r`), `ignore`.
+
+Les manifestes générés rappellent cette politique ; le soak 43 plugins l'active explicitement côté runtime (`set_command_conflict_policy(CommandConflictPolicy::SkipDuplicates)`).
+
+---
+
+## Déploiement 1 — Docker Compose (1 clic)
+
+```sh
+# Profil par défaut : smp-core (12 plugins)
+docker compose up -d
+
+# Ou un autre profil au build
+SUNRISE_PROFILE=minimal docker compose up -d
+SUNRISE_PROFILE=full-43 docker compose up -d
+```
+
+Le build multi-stage :
+
+1. télécharge le CLI `sunrise-plugin` vérifié par SHA-256 ;
+2. génère le manifeste du profil et installe les `.smod` vérifiés dans l'image ;
+3. valide le manifeste (`--validate-only`), émet le projet natif et compile `sunrise-server` (+ `sunrise-panel`) ;
+4. applique le contrôle zéro-WASM, les `SHA256SUMS`, l'utilisateur non-root `10001:10001` et un runtime Debian slim.
+
+Services exposés :
+
+- `sunrise-server` — `25565/tcp`, état persistant dans `./data`, ressources propriétaires en lecture seule dans `./resources` ;
+- `sunrise-panel` — `127.0.0.1:8130`, config montée depuis [`panel.toml.example`](panel.toml.example), catalogue `catalog.json` monté en lecture seule.
+
+```sh
+mkdir -p data resources
+# si nécessaire sur Linux : sudo chown -R 10001:10001 data
+docker compose logs -f sunrise-server
+docker compose logs -f sunrise-panel
+```
+
+Placez vos fichiers de jeu Minecraft `26.3` (owner-supplied) dans `./resources`. Le panneau reste sur loopback : exposez-le via **Tailscale Serve** (`tailscale serve --bg 8130`), jamais directement sur Internet.
+
+---
+
+## Déploiement 2 — NUC / Linux bare-metal (1 clic)
+
+Prérequis : Linux x86_64/arm64, `python3`, `curl`, et les binaires `sunrise-server` + `sunrise-panel` (release GitHub Actions ou `docker compose build` puis copie de `bin/` sur `PATH`).
+
+```sh
+# Prépare /srv/sunrise : profil, plugins vérifiés, panel.toml, start-sunrise.sh, units systemd
+SUNRISE_PROFILE=smp-core ./scripts/quickstart.sh --dir /srv/sunrise
+
+# Variante complète 43 plugins + accès distant Tailscale
+SUNRISE_PROFILE=full-43 ./scripts/quickstart.sh --dir /srv/sunrise --remote tailscale
+
+# Prévisualiser sans rien écrire
+./scripts/quickstart.sh --profile smp-core --dir /srv/sunrise --dry-run
+```
+
+`scripts/quickstart.sh` crée :
+
+- `/srv/sunrise/sunrise-server.toml` + `catalog.json` + `sunrise-mods.txt` ;
+- `/srv/sunrise/data/sunrise-mods/*.smod` vérifiés SHA-256 ;
+- `/srv/sunrise/panel.toml` (depuis `panel.toml.example`, chemins adaptés) ;
+- `/srv/sunrise/start-sunrise.sh` (lance `sunrise-panel` puis `sunrise-server`) ;
+- `/srv/sunrise/sunrise-server.service` et `sunrise-panel.service` (exemples systemd prêts à copier dans `/etc/systemd/system/`).
+
+Démarrage manuel :
+
+```sh
+/srv/sunrise/start-sunrise.sh
+```
+
+Exemple systemd (les units générées remplacent déjà `__INSTALL_DIR__`) :
+
+```sh
+sudo cp /srv/sunrise/sunrise-server.service /srv/sunrise/sunrise-panel.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sunrise-server sunrise-panel
+```
+
+Jeton panel en lecture seule (local, hashé au repos) :
+
+```sh
+sunrise-panel token issue --read-only --name admin --config /srv/sunrise/panel.toml
+```
+
+### Accès distant gratuit
+
+```sh
+./scripts/setup-remote.sh tailscale     # tailnet privé, panneau via `tailscale serve --bg 8130`
+./scripts/setup-remote.sh playit        # tunnel public gratuit playit.gg (TCP/UDP 25565)
+./scripts/setup-remote.sh cloudflare    # Cloudflare Tunnel (gratuit avec votre domaine)
+```
+
+- **Tailscale** (recommandé) : installez Tailscale, `sudo tailscale up`, puis `sudo tailscale serve --bg 8130`. Les joueurs utilisent votre IP/nom tailnet sur `25565`.
+- **playit.gg** : créez un tunnel Minecraft Java pointant vers `127.0.0.1:25565` ; partagez l'adresse fournie.
+- **Cloudflare Tunnel** : `cloudflared tunnel login`, tunnel nommé avec ingress `tcp://127.0.0.1:25565` (jeu) et `http://127.0.0.1:8130` (panneau derrière Cloudflare Access).
+
+---
+
+## Déploiement 3 — GitHub Actions (zéro Rust local)
+
+Poussez sur `main` pour valider et compiler les bundles natifs `x86_64` / `aarch64` ; poussez un tag `v*` pour attacher les tarballs, `SHA256SUMS`, l'attestation de provenance et les assets de release.
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-**Docker (one command).** Put owner-supplied Minecraft server files in `./resources` (mounted read-only), then:
+Le workflow `.github/workflows/build-server.yml` vérifie le manifeste strict, émet le projet, compile `sunrise-server`/`sunrise-panel`, refuse tout artefact WASM et signe la provenance.
+
+---
+
+## Migration Paper → Sunrise en 3 minutes
+
+`sunrise-plugin` v0.9.3 embarque **6 importeurs certifiés** : **LuckPerms, EssentialsX, WorldGuard, GriefPrevention, CoreProtect et LiteBans**.
+
+| Source Paper | Importeur Sunrise | Destination |
+| --- | --- | --- |
+| LuckPerms | `luckperms` | `sunrise-perms` (groupes, héritage, méta, nœuds) |
+| EssentialsX | `essentials` | `sunrise-essentials` (homes, warps, kits, joueurs) |
+| WorldGuard | `worldguard` | `sunrise-worldguard` (régions, flags) |
+| GriefPrevention | `griefprevention` | `sunrise-claims` (claims, trusts) |
+| CoreProtect | `coreprotect` | `sunrise-coreprotect` (logs blocs/conteneurs/entités) |
+| LiteBans | `litebans` | `sunrise-moderation` (bans, mutes, warns, historique) |
 
 ```sh
-docker compose up -d
-```
-
-This builds the native server + `sunrise-panel` into a non-root slim Debian image, persists state in `./data`, exposes `25565/tcp`, and binds the panel to `127.0.0.1:8130`.
-
-### 3. Optional: migrate from Paper in 5 minutes
-
-Copy your certified Paper data (LuckPerms, EssentialsX, WorldGuard, GriefPrevention, CoreProtect, LiteBans) with a read-only source, dry-run preview, and full rollback:
-
-```sh
+# 1) Scan lecture seule + dry-run + confirmation + promotion vérifiée + ledger SHA-256
 ./scripts/migrate-from-paper.sh --paper /srv/paper --out /srv/sunrise
+
+# Non interactif (CI / NUC) : ajoute --yes et --accept-unmapped-plugins si besoin
+./scripts/migrate-from-paper.sh --paper /srv/paper --out /srv/sunrise \
+  --accept-unmapped-plugins --yes
 ```
 
-See [5-Minute Paper Migration](#5-minute-paper-migration) for details.
+Garanties :
 
----
+- **Source Paper en lecture seule** — empreinte avant/après ; toute modification annule (exit `4`).
+- **Dry-run d'abord** — scan + plan + diff sémantique sans écriture.
+- **Ledger SHA-256** — chaque fichier stagé/promu est haché dans `.sunrise/migrate/migration-ledger.json`.
+- **Rollback complet** : `sunrise-plugin migrate rollback --out /srv/sunrise <run-id>`.
 
-## 23-Plugin Native `.smod` Catalog
-
-Every Sunrise plugin is a native Rust `.smod` (zero WASM) with a pinned release digest. Full machine-readable catalog: [`darkliro/sunrise-plugins/catalog.json`](https://github.com/darkliro/sunrise-plugins).
-
-### Core Ops
-
-| Plugin | Version | What it does |
-| --- | --- | --- |
-| [`sunrise-perms`](https://github.com/darkliro/sunrise-perms) | `0.1.0` | Permissions, groups, inheritance & meta (LuckPerms-compatible) |
-| [`sunrise-papi`](https://github.com/darkliro/sunrise-papi) | `0.1.0` | Placeholder expansion engine (PlaceholderAPI-compatible) |
-| [`sunrise-vault`](https://github.com/darkliro/sunrise-vault) | `0.1.0` | Economy & service bridge API (Vault-compatible) |
-| [`sunrise-coreprotect`](https://github.com/darkliro/sunrise-coreprotect) | `0.2.0` | Block, container & entity logging with rollback, restore & preview (CoreProtect-compatible) |
-| [`sunrise-spark`](https://github.com/darkliro/sunrise-spark) | `0.2.0` | TPS/MSPT diagnostics, host metrics, census hotspots, ping monitor & slow-tick alerts (spark-compatible) |
-| [`sunrise-clearlag`](https://github.com/darkliro/sunrise-clearlag) | `0.2.0` | Adaptive budgeted entity/item cleanup with registry protection and tiered thresholds |
-| [`sunrise-backups`](https://github.com/darkliro/sunrise-backups) | `0.2.0` | Quiesced `.tar.gz` world snapshots with manifest v2, checksum verification, pinning & rotation |
-| [`sunrise-watchtower`](https://github.com/darkliro/sunrise-watchtower) | `0.1.0` | SRE watchdog for plugin health, tick-budget overruns, graceful drain & audit alerts |
-
-### Protection & Moderation
-
-| Plugin | Version | What it does |
-| --- | --- | --- |
-| [`sunrise-worldguard`](https://github.com/darkliro/sunrise-worldguard) | `0.1.0` | Region protection & flags (WorldGuard-compatible) |
-| [`sunrise-claims`](https://github.com/darkliro/sunrise-claims) | `0.1.0` | Land claiming & trust management (GriefPrevention-compatible) |
-| [`sunrise-moderation`](https://github.com/darkliro/sunrise-moderation) | `0.1.0` | Bans, tempbans, mutes, warns, kicks & history (LiteBans-compatible) |
-| [`sunrise-banitem`](https://github.com/darkliro/sunrise-banitem) | `0.2.0` | Hot-reloadable crash-item & dupe-item guard with NBT predicates & per-world rules |
-| [`sunrise-combatlog`](https://github.com/darkliro/sunrise-combatlog) | `0.1.0` | PvP combat tagging with anti-log penalties plus command, pearl & elytra restrictions |
-
-### Economy & Gameplay
-
-| Plugin | Version | What it does |
-| --- | --- | --- |
-| [`sunrise-essentials`](https://github.com/darkliro/sunrise-essentials) | `0.1.0` | Core server commands, homes, warps & kits (EssentialsX-compatible) |
-| [`sunrise-market`](https://github.com/darkliro/sunrise-market) | `0.1.0` | Crash-safe auction house with escrow, atomic inventory locks & Vault integration |
-| [`sunrise-worldedit`](https://github.com/darkliro/sunrise-worldedit) | `0.1.0` | World editing, selections, schematics & brushes (WorldEdit-compatible) |
-| [`sunrise-multiverse`](https://github.com/darkliro/sunrise-multiverse) | `0.1.0` | Multi-world management & teleportation (Multiverse-Core-compatible) |
-| [`sunrise-chunky`](https://github.com/darkliro/sunrise-chunky) | `0.1.0` | Chunk pre-generation (Chunky-compatible) |
-| [`sunrise-chunkloaders`](https://github.com/darkliro/sunrise-chunkloaders) | `0.1.1` | Offline & force-loaded chunk manager with resync, quota rollback & freeze/unfreeze |
-| [`sunrise-miningworlds`](https://github.com/darkliro/sunrise-miningworlds) | `0.1.0` | Scheduled mining-world provisioning, safe evacuation, seed rotation & audited resets |
-
-### Chat, UI & Utilities
-
-| Plugin | Version | What it does |
-| --- | --- | --- |
-| [`sunrise-chat`](https://github.com/darkliro/sunrise-chat) | `0.1.0` | Channel-based chat with rich formatting, mentions, ignore, anti-spam & moderation hooks |
-| [`sunrise-tab`](https://github.com/darkliro/sunrise-tab) | `0.1.0` | Tablist, header/footer & scoreboard formatting (TAB-compatible) |
-| [`sunrise-menus`](https://github.com/darkliro/sunrise-menus) | `0.1.0` | Inventory GUI menus (DeluxeMenus-compatible) |
-
----
-
-## `sunrise-panel` — Zero-Tax Control Plane (`~12.5 MiB` RAM)
-
-[`sunrise-panel` v0.1.1](https://github.com/darkliro/sunrise-panel/releases/tag/v0.1.1) ships in this template (`[panel]` in `sunrise-server.toml`) as a single pure-Rust binary with **~12.5 MiB idle RSS**. It never sits in the gameplay path — if the panel is down, ticks, chat, economy and saves continue.
-
-- **Flight Board** — status strip, KPIs, TPS/MSPT/RSS charts, Host & Disk Guardian with disk-full forecast, Server Doctor incident cards.
-- **Live Console** — read-only SSR + SSE log tail (no command input route).
-- **Player 360** — inventory, ender chest, armor, offline snapshot evidence and per-player context.
-- **Reports Triage** — player report queues, evidence and review workflows.
-- **Multi-VPS / Proxy** — fleet overview across servers, nodes and proxy topologies.
-- **Managers** — native `.smod` plugins, Datapacks and Resource Packs with previews and rollback.
-- **Fail-closed RBAC** — denies by default, step-up for sensitive actions, hash-chained audit log.
-- **Hardened auth** — Tailscale LocalAPI `WhoIs` over the local `tailscaled` Unix socket (client headers are never trusted), loopback dev identity only with explicit `--dev`, and read-only bearer tokens hashed at rest via `sunrise-panel token issue --read-only`.
-
-Copy [`panel.toml.example`](panel.toml.example) to `panel.toml`, set your `public_origin` / paths, and keep it bound to loopback behind Tailscale Serve:
+Enchaînez ensuite avec le profil souhaité :
 
 ```sh
-tailscale serve --bg 8130
+SUNRISE_PROFILE=smp-core ./scripts/quickstart.sh --dir /srv/sunrise
 ```
 
 ---
 
-## 5-Minute Paper Migration
+## Les 43 plugins Production & équivalents Java
 
-[`sunrise-plugin`](https://github.com/darkliro/sunrise-sdk-bridge/releases/tag/v0.9.2) includes **6 certified importers** — **LuckPerms, EssentialsX, WorldGuard, GriefPrevention, CoreProtect, LiteBans**.
+Catalogue de référence : [`catalog.json`](catalog.json) (copie locale synchronisée de `darkliro/sunrise-plugins/catalog.json`, SDK `v8.2.0`, bridge `0.9.3`, API `0.2`). Chaque `.smod` est natif Rust, sans WASM, épinglé par version + SHA-256.
 
-Safety guarantees:
+| Plugin | Category | Version | Java equivalent | What it does |
+| --- | --- | --- | --- | --- |
+| [`sunrise-coreprotect`](https://github.com/darkliro/sunrise-coreprotect) | logging | `0.2.0` | CoreProtect | Clean-room block, container & entity logging with rollback, restore & preview, SDK 8.2 provenance and raw NBT (CoreProtect-compatible) |
+| [`sunrise-worldedit`](https://github.com/darkliro/sunrise-worldedit) | building | `0.1.0` | WorldEdit / FAWE | Clean-room world editing, selections, schematics & brushes (WorldEdit-compatible) |
+| [`sunrise-worldguard`](https://github.com/darkliro/sunrise-worldguard) | protection | `0.1.0` | WorldGuard | Clean-room region protection & flags (WorldGuard-compatible) |
+| [`sunrise-essentials`](https://github.com/darkliro/sunrise-essentials) | general | `0.1.0` | EssentialsX | Clean-room core server commands, homes, warps & kits (EssentialsX-compatible) |
+| [`sunrise-vault`](https://github.com/darkliro/sunrise-vault) | economy | `0.1.0` | Vault | Clean-room economy & service bridge API (Vault-compatible) |
+| [`sunrise-claims`](https://github.com/darkliro/sunrise-claims) | protection | `0.1.0` | GriefPrevention | Clean-room land claiming & trust management (GriefPrevention-compatible) |
+| [`sunrise-tab`](https://github.com/darkliro/sunrise-tab) | ui | `0.1.0` | TAB | Clean-room tablist, header/footer & scoreboard formatting (TAB-compatible) |
+| [`sunrise-multiverse`](https://github.com/darkliro/sunrise-multiverse) | world | `0.1.0` | Multiverse-Core | Clean-room multi-world management & teleportation (Multiverse-Core-compatible) |
+| [`sunrise-menus`](https://github.com/darkliro/sunrise-menus) | ui | `0.1.0` | DeluxeMenus | Clean-room inventory GUI menus (DeluxeMenus-compatible) |
+| [`sunrise-papi`](https://github.com/darkliro/sunrise-papi) | api | `0.1.0` | PlaceholderAPI | Clean-room placeholder expansion engine (PlaceholderAPI-compatible) |
+| [`sunrise-chunky`](https://github.com/darkliro/sunrise-chunky) | world | `0.1.0` | Chunky | Clean-room chunk pre-generation (Chunky-compatible) |
+| [`sunrise-perms`](https://github.com/darkliro/sunrise-perms) | permissions | `0.1.0` | LuckPerms | Clean-room permissions, groups, inheritance & meta (LuckPerms-compatible) |
+| [`sunrise-moderation`](https://github.com/darkliro/sunrise-moderation) | moderation | `0.1.0` | LiteBans | Clean-room bans, tempbans, mutes, warns, kicks & history (LiteBans-compatible) |
+| [`sunrise-spark`](https://github.com/darkliro/sunrise-spark) | diagnostics | `0.2.0` | spark | Clean-room TPS/MSPT diagnostics, host metrics, census hotspots, ping monitor, slow-tick alerts & admin panel (spark-compatible) |
+| [`sunrise-chunkloaders`](https://github.com/darkliro/sunrise-chunkloaders) | world | `0.1.1` | Chunk Loaders | Clean-room offline & force-loaded chunk manager with WorldLoad resync, quota rollback, freeze/unfreeze & top visibility |
+| [`sunrise-banitem`](https://github.com/darkliro/sunrise-banitem) | moderation | `0.2.0` | BanItem | Clean-room hot-reloadable crash-item & dupe-item guard with NBT predicates, per-action/per-world rules & admin panel |
+| [`sunrise-clearlag`](https://github.com/darkliro/sunrise-clearlag) | performance | `0.2.0` | ClearLag | Clean-room adaptive budgeted entity/item cleanup with SDK 8.2 registry protection, tiered thresholds & admin panel |
+| [`sunrise-backups`](https://github.com/darkliro/sunrise-backups) | operations | `0.2.0` | Backup / DriveBackupV2 | Clean-room quiesced .tar.gz world snapshots with manifest v2, checksum verification, pinning, rotation & admin panel |
+| [`sunrise-chat`](https://github.com/darkliro/sunrise-chat) | chat | `0.1.0` | EssentialsChat / chat channels | Clean-room channel-based chat with rich formatting, mentions, ignore, anti-spam & moderation hooks |
+| [`sunrise-watchtower`](https://github.com/darkliro/sunrise-watchtower) | management | `0.1.0` | Watchtower (SRE watchdog) | Clean-room SRE watchdog for plugin health, tick-budget overruns, graceful drain & audit alerts |
+| [`sunrise-market`](https://github.com/darkliro/sunrise-market) | economy | `0.1.0` | AuctionHouse | Clean-room crash-safe auction house with escrow, atomic inventory locks & Vault economy integration |
+| [`sunrise-combatlog`](https://github.com/darkliro/sunrise-combatlog) | pvp | `0.1.0` | CombatLogX | Clean-room PvP combat tagging with anti-log penalties and command, pearl & elytra restrictions |
+| [`sunrise-miningworlds`](https://github.com/darkliro/sunrise-miningworlds) | worldgen | `0.1.0` | MineReset / mining worlds | Clean-room scheduled mining world provisioning, safe evacuation, seed rotation & audited resets |
+| [`sunrise-discord`](https://github.com/darkliro/sunrise-plugins) | chat | `0.1.0` | DiscordSRV | Bidirectional Discord chat bridge with alerts, staff console and account linking |
+| [`sunrise-clans`](https://github.com/darkliro/sunrise-plugins) | social | `0.1.0` | SimpleClans / Lands | Clans with roles, clan chat, allies, rivals and a shared clan bank |
+| [`sunrise-friends`](https://github.com/darkliro/sunrise-plugins) | social | `0.1.0` | Friend/party plugins | Friend requests, online status and cooldown-limited friend teleports |
+| [`sunrise-mail`](https://github.com/darkliro/sunrise-plugins) | social | `0.1.0` | EssentialsX Mail / offline mail | Offline player mail inbox and periodic server announcements |
+| [`sunrise-voting`](https://github.com/darkliro/sunrise-plugins) | economy | `0.1.0` | NuVotifier | NuVotifier-compatible vote intake with HMAC verification, rewards, streaks and vote parties |
+| [`sunrise-skills`](https://github.com/darkliro/sunrise-plugins) | gameplay | `0.1.0` | mcMMO / AuraSkills | RPG skills with XP curves, levels, active and passive perks, /skills and /mctop |
+| [`sunrise-jobs`](https://github.com/darkliro/sunrise-plugins) | economy | `0.1.0` | Jobs Reborn | Jobs with payouts, job levels and anti-farm rate limits for Miner, Woodcutter, Hunter, Farmer and Builder |
+| [`sunrise-crates`](https://github.com/darkliro/sunrise-plugins) | economy | `0.1.0` | CrazyCrates / ExcellentCrates | Virtual and physical keys, weighted loot crates, preview, broadcast announcements and open history |
+| [`sunrise-quests`](https://github.com/darkliro/sunrise-plugins) | gameplay | `0.1.0` | Quests | Daily and weekly quests for break, kill, craft and visit objectives with rewards |
+| [`sunrise-chestshop`](https://github.com/darkliro/sunrise-plugins) | economy | `0.1.0` | ChestShop / QuickShop | Player-to-player chest shops with prices, stock, owner protection, tax and /shop |
+| [`sunrise-rtp`](https://github.com/darkliro/sunrise-plugins) | gameplay | `0.1.0` | RandomTeleport / RTP | Safe random teleport with configurable radius, world border, biome filters, cooldown, cost and /rtp |
+| [`sunrise-graves`](https://github.com/darkliro/sunrise-plugins) | gameplay | `0.1.0` | Graves / DeathChest | Secure death graves with expiry timer, owner/unlock key access, item recovery and /grave |
+| [`sunrise-backpacks`](https://github.com/darkliro/sunrise-plugins) | gameplay | `0.1.0` | Backpacks | Persistent permission-sized backpacks with item stacking, slot limits, persistence and /bp |
+| [`sunrise-sleep`](https://github.com/darkliro/sunrise-plugins) | gameplay | `0.1.0` | Sleep percentage (SleepMost) | Configurable sleep percentage with world filtering, AFK exclusion, broadcast messages and night skip |
+| [`sunrise-holograms`](https://github.com/darkliro/sunrise-plugins) | decoration | `0.1.0` | DecentHolograms / HolographicDisplays | Persistent multi-line and paginated holograms with placeholder support, world coordinates and /holo |
+| [`sunrise-npcs`](https://github.com/darkliro/sunrise-plugins) | decoration | `0.1.0` | Citizens | Interactive NPCs with skin and pose metadata, dialogue lines, click-to-run commands and /npc |
+| [`sunrise-tickets`](https://github.com/darkliro/sunrise-plugins) | management | `0.1.0` | TicketManager / helpdesk tickets | In-game support tickets with staff triage priority, status workflow and panel snapshot export |
+| [`sunrise-webmap`](https://github.com/darkliro/sunrise-plugins) | world | `0.1.0` | Dynmap / BlueMap | Per-world tile index, named markers, vanish-aware player pins and /webmap with panel export |
+| [`sunrise-anticheat`](https://github.com/darkliro/sunrise-plugins) | moderation | `0.1.0` | GrimAC / Matrix / Vulcan | Deterministic movement and combat checks with VL decay, staff alerts, progressive actions and /ac |
+| [`sunrise-customitems`](https://github.com/darkliro/sunrise-plugins) | gameplay | `0.1.0` | ItemsAdder / MMOItems | Namespaced custom item and block registry with recipes, deterministic pack manifest SHA-256 and /citem |
 
-- **Read-only source** — the Paper directory is fingerprinted before and after; any change aborts (exit `4`).
-- **Dry-run first** — scan + plan + semantic diff with zero writes.
-- **SHA-256 ledger** — every staged file and promotion is hashed and recorded in `.sunrise/migrate/migration-ledger.json`.
-- **Full rollback** — restore the prior target state with `sunrise-plugin migrate rollback --out <dir> <run-id>`.
+### Chiffres réels du soak 43 plugins (`v0.9.3`)
 
-Run the included helper:
+Test `tests/soak_43_plugins.rs` : les **43/43** plugins chargés simultanément dans un seul `BridgeRuntime`, 220 ticks, puis crash brutal (drop sans arrêt propre) et rechargement complet des 43 plugins.
+
+| Métrique | Soak 220 ticks | Rechargement post-crash 20 ticks | Cible |
+| --- | --- | --- | --- |
+| Plugins actifs | **43 / 43** | **43 / 43** | 43 / 43 |
+| Tick latency `p50` | **1,34 ms** (`1.3399`) | 0,86 ms | < 50 ms |
+| Tick latency `p95` | 1,76 ms | 1,26 ms | < 50 ms |
+| Tick latency `p99` | **2,04 ms** (`2.0405`) | 1,76 ms | < 50 ms |
+| Tick latency `max` | 2,85 ms | — | < 50 ms |
+| Événements perdus | **0** | **0** | 0 |
+| Panics isolés | **0** | **0** | 0 |
+
+Collisions de commandes : **12 détectées, 0 bloquante**, résolues par `CommandConflictPolicy::SkipDuplicates`. Services partagés vérifiés par identité `Arc` : `VaultRegistry`, `PermsService`, `PapiService`, `ModerationService`, `CoreProtectService`.
+
+---
+
+## `sunrise-panel` v0.2.3 — plan de contrôle zéro-taxe
+
+`sunrise-panel` est inclus (`[panel]` dans `sunrise-server.toml`) et configuré par [`panel.toml.example`](panel.toml.example) :
+
+- **Flight Board** : statut, KPIs, TPS/MSPT/RSS, Host & Disk Guardian, Server Doctor.
+- **Live Console** : SSR + SSE en lecture seule, commandes auditée via routes typées.
+- **Player 360**, **Reports Triage**, **Multi-VPS / Proxy**, **Chunks**.
+- **Plugins** : catalogue 43 plugins, installateur 1-clic `catalog.json` avec vérification SHA-256 et confinement du dossier mods.
+- **Snapshots plugins** : 24 plugins (dont backups, moderation, watchtower, spark, tickets, webmap, anticheat) rendus en lecture seule.
+- **Auth fail-closed** : Tailscale LocalAPI `WhoIs` uniquement (socket Unix local), loopback `--dev` explicite, tokens bearer hashés au repos (`sunrise-panel token issue --read-only`).
+
+`panel.toml.example` pointe vers `catalog.json` (`plugin_catalog_path = "catalog.json"`) et déclare le serveur `smp-main` en `[[servers]]`. Gardez `bind = "127.0.0.1:8130"` et exposez via Tailscale Serve.
+
+---
+
+## `sunrise-plugin` CLI (validation locale)
+
+Le CLI publié v0.9.1 (utilisé par Docker/CI) valide déjà les manifestes 43 plugins `v0.9.3` :
 
 ```sh
-./scripts/migrate-from-paper.sh --paper /srv/paper --out /srv/sunrise
+sunrise-plugin server-build sunrise-server.toml --validate-only
+sunrise-plugin server-build sunrise-server.toml --plan --relock
 ```
 
-It performs:
-
-1. `sunrise-plugin migrate scan <paper>` (read-only inventory)
-2. `sunrise-plugin migrate apply <paper> --out <sunrise> --dry-run` (preview)
-3. Interactive confirmation
-4. `sunrise-plugin migrate apply ... --stage <stage-dir>` then verified promotion
-5. Prints the exact rollback command and ledger path
-
-Useful flags: `--accept-unmapped-plugins` to record unmapped Paper jars with port guidance, `--yes` for non-interactive runs, `--paper` / `--out` to override paths.
-
-The helper leaves the original Paper directory untouched and writes the migrated Sunrise tree to `--out`, including migrated worlds, `server.toml`, a suggested `sunrise-server.toml`, imported plugin stores, backups and the ledger.
+Le manifeste épingle le bridge `0.9.3` (`source = "git"`, commit `c0b34025ceb3f600b7d53963fe9b15e48b016afa`, SHA-256 d'archive source `9bc08a7f0022ffb7f5898d020c4505520495ac4e4c9dd091334621a186ee0cd5`). Remplacez `security.signers` par vos clés de signature de release de confiance avant production.
 
 ---
 
-## Repository Layout
+## Vérifications du Starter
 
-| Path | Purpose |
+```sh
+bash -n scripts/*.sh
+python3 -c "import tomllib, pathlib; [tomllib.loads(pathlib.Path(f).read_text()) for f in ('sunrise-server.toml','panel.toml.example')]"
+python3 -c "import yaml; yaml.safe_load(open('docker-compose.yml'))"
+./scripts/install-plugins.sh --profile smp-core --dry-run
+sunrise-plugin server-build sunrise-server.toml --validate-only
+```
+
+---
+
+## Layout du dépôt
+
+| Chemin | Rôle |
 | --- | --- |
-| `sunrise-server.toml` | Starter SMP manifest (pinned server, bridge, 13 core plugins + panel) |
-| `.github/workflows/build-server.yml` | Native GitHub Actions builder: validate, plan, build `x86_64` + `aarch64`, `SHA256SUMS`, zero-WASM check, attestation, release upload |
-| `Dockerfile` / `.dockerignore` | Multi-stage BuildKit image with non-root `sunrise` user (`10001:10001`) |
-| `docker-compose.yml` | One-command server + panel deployment with persisted `/data` and read-only `/opt/sunrise/resources` |
-| `panel.toml.example` | Ready-to-edit `sunrise-panel v0.1.1` config |
-| `scripts/migrate-from-paper.sh` | Safe interactive Paper → Sunrise migration helper |
+| `catalog.json` | Catalogue épinglé des 43 plugins Production (SDK `v8.2.0`, bridge `0.9.3`) |
+| `sunrise-server.toml` | Manifeste par défaut `full-43` (serveur, bridge `0.9.3`, panel `0.2.3`, 43 plugins) |
+| `panel.toml.example` | Configuration `sunrise-panel v0.2.3` pointant vers `catalog.json` |
+| `scripts/install-plugins.sh` | Génération de manifeste par profil + installation SHA-256 vérifiée |
+| `scripts/install_plugins.py` | Validation stricte catalogue + confinement/anti-symlink + téléchargements atomiques |
+| `scripts/quickstart.sh` | Installation NUC/Linux bare-metal 1 clic + lancement serveur/panel |
+| `scripts/setup-remote.sh` | Tailscale / playit.gg / Cloudflare Tunnel |
+| `scripts/entrypoint.sh` | Amorçage des plugins du profil dans le volume Docker |
+| `scripts/migrate-from-paper.sh` | Migration Paper sûre (scan, dry-run, staging, ledger, rollback) |
+| `scripts/sunrise-server.service.example` | Unité systemd serveur |
+| `scripts/sunrise-panel.service.example` | Unité systemd panneau |
+| `Dockerfile` / `docker-compose.yml` | Build multi-stage + déploiement 1 clic serveur + panel |
+| `.github/workflows/build-server.yml` | Build natif GitHub Actions `x86_64` + `aarch64`, attestation, release |
+| `sunrise-mods.txt` | Liste d'activation `mod.<id>:true` du profil `full-43` |
 
 ---
 
-## Ecosystem Links
+## Écosystème
 
-- [sunrise-plugin-sdk `v8.2.0`](https://github.com/darkliro/sunrise-plugin-sdk/releases/tag/v8.2.0) — plugin SDK & ABI
-- [sunrise-sdk-bridge `v0.9.2`](https://github.com/darkliro/sunrise-sdk-bridge/releases/tag/v0.9.2) — `sunrise-plugin` CLI, project emitter & migration tooling
-- [sunrise-panel `v0.1.1`](https://github.com/darkliro/sunrise-panel/releases/tag/v0.1.1) — web/PWA control plane
-- [sunrise-plugins](https://github.com/darkliro/sunrise-plugins) — 23-plugin catalog with release digests
+- [sunrise-plugin-sdk `v8.2.0`](https://github.com/darkliro/sunrise-plugin-sdk/releases/tag/v8.2.0) — SDK & ABI plugins
+- [sunrise-sdk-bridge `v0.9.3`](https://github.com/darkliro/sunrise-sdk-bridge/tree/v0.9.3) — bridge runtime + CLI `sunrise-plugin`
+- [sunrise-panel `v0.2.3`](https://github.com/darkliro/sunrise-panel/releases/tag/v0.2.3) — plan de contrôle web/PWA
+- [sunrise-plugins](https://github.com/darkliro/sunrise-plugins) — catalogue 43 plugins & digests
+- [Soak 43 plugins](https://github.com/darkliro/sunrise-sdk-bridge/blob/main/docs/SOAK_43_PLUGINS.md) — rapport complet
 
----
+## Licence
 
-## License
-
-Template repository: [MIT](LICENSE). Individual Sunrise plugins are distributed under their own licenses (for example PolyForm Shield 1.0.0); check each plugin repository before redistribution.
+Template : [MIT](LICENSE). Chaque plugin Sunrise conserve sa licence (par exemple PolyForm Shield 1.0.0) ; vérifiez-la avant redistribution.
