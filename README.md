@@ -46,6 +46,14 @@ Import [`pterodactyl/egg-sunrise-smp.json`](pterodactyl/egg-sunrise-smp.json) as
 | `smp-core` | 12 | `minimal` + `chat`, `tab`, `coreprotect`, `backups`, `spark`, `watchtower` — **default** |
 | `full-43` | 43 | All Production catalog plugins (43/43 soak validated) |
 
+## Uninstall
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/darkliro/sunrise-starter/main/uninstall.sh | bash
+```
+
+Pass `--keep-data` to preserve world and plugin data under `~/sunrise/data`, or `--dry-run` to preview what will be removed.
+
 ## Documentation
 
 - [`docs/PLUGINS.md`](docs/PLUGINS.md) — the 43 Production plugins, profiles, and Java equivalents
