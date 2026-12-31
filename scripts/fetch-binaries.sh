@@ -63,16 +63,17 @@ case "$(uname -s):$(uname -m)" in
     ;;
 esac
 
-SERVER_ASSET="sunrise-server-${TARGET}"
+SERVER_ARCHIVE="sunrise-server-${TARGET}.tar.gz"
 PANEL_ASSET="sunrise-panel-${TARGET}"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "dry-run: would download ${SERVER_ASSET} and ${PANEL_ASSET} from ${RELEASE_BASE_URL} into ${BIN_DIR}"
+  echo "dry-run: would download ${SERVER_ARCHIVE} and ${PANEL_ASSET} from ${RELEASE_BASE_URL} into ${BIN_DIR}"
   echo "dry-run: would verify SHA-256 against SHA256SUMS.txt when available"
   exit 0
 fi
 
-if [[ -x "$BIN_DIR/sunrise-server" && -x "$BIN_DIR/sunrise-panel" ]]; then
+if [[ -x "$BIN_DIR/sunrise-server" && -x "$BIN_DIR/sunrise-prepare" && \
+      -x "$BIN_DIR/sunrise-client" && -x "$BIN_DIR/sunrise-panel" ]]; then
   exit 0
 fi
 
@@ -142,5 +143,47 @@ fetch_one() {
   echo "==> Installed ${BIN_DIR}/${bin_name} (SHA-256 verified)"
 }
 
-fetch_one "sunrise-server" "$SERVER_ASSET" "sunrise-server"
+fetch_server_bundle() {
+  local expected
+  expected="$(awk -v asset="$SERVER_ARCHIVE" '$2 == asset || $2 == "*" asset { print $1; exit }' "$SUMS_FILE")"
+  if [[ -z "$expected" ]]; then
+    echo "warning: no SHA256SUMS.txt entry for ${SERVER_ARCHIVE}; skipping server bundle download (fallback: place sunrise-server, sunrise-prepare and sunrise-client in ${BIN_DIR} or on PATH)" >&2
+    return 0
+  fi
+
+  local archive="$TMP_DIR/$SERVER_ARCHIVE"
+  echo "==> Downloading sunrise server bundle (${SERVER_ARCHIVE})"
+  if ! download "${RELEASE_BASE_URL}/${SERVER_ARCHIVE}" "$archive"; then
+    echo "warning: prebuilt ${SERVER_ARCHIVE} is not available at ${RELEASE_BASE_URL}; skipping server bundle download (fallback: place sunrise-server, sunrise-prepare and sunrise-client in ${BIN_DIR} or on PATH)" >&2
+    return 0
+  fi
+
+  local actual
+  actual="$(sha256 "$archive")"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "error: SHA-256 mismatch for ${SERVER_ARCHIVE}: expected ${expected}, got ${actual}" >&2
+    exit 1
+  fi
+
+  local extract_dir="$TMP_DIR/server-bundle"
+  rm -rf "$extract_dir"
+  mkdir -p "$extract_dir"
+  if ! tar -xzf "$archive" -C "$extract_dir"; then
+    echo "warning: failed to extract ${SERVER_ARCHIVE}; skipping server bundle install" >&2
+    return 0
+  fi
+
+  mkdir -p "$BIN_DIR"
+  local name
+  for name in sunrise-server sunrise-prepare sunrise-client; do
+    if [[ ! -f "$extract_dir/bin/$name" ]]; then
+      echo "warning: ${SERVER_ARCHIVE} does not contain bin/${name}; skipping download" >&2
+      return 0
+    fi
+    install -m 0755 "$extract_dir/bin/$name" "$BIN_DIR/$name"
+    echo "==> Installed ${BIN_DIR}/${name} (SHA-256 verified)"
+  done
+}
+
+fetch_server_bundle
 fetch_one "sunrise-panel" "$PANEL_ASSET" "sunrise-panel"

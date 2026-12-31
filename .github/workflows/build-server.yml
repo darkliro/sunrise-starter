@@ -141,19 +141,34 @@ jobs:
             --manifest-path sunrise-src/Cargo.toml \
             --target "${TARGET}" \
             -p sunrise-server --bin sunrise-server
-          bin="sunrise-src/target/${TARGET}/release/sunrise-server"
-          test -x "${bin}"
-          file "${bin}"
-          if [[ "${TARGET}" == "x86_64-unknown-linux-gnu" ]]; then
-            "${bin}" --version || true
-          fi
-          mkdir -p dist
-          cp "${bin}" "dist/sunrise-server-${TARGET}"
-          chmod 0755 "dist/sunrise-server-${TARGET}"
+          cargo build --release --locked \
+            --manifest-path sunrise-src/Cargo.toml \
+            --target "${TARGET}" \
+            -p sunrise-prepare --bin sunrise-prepare
+          # The `sunrise-client` binary lives in the `sunrise-game` package; without
+          # default features it builds the dedicated-server engine (no GUI/audio).
+          cargo build --release --locked \
+            --manifest-path sunrise-src/Cargo.toml \
+            --target "${TARGET}" \
+            -p sunrise-game --no-default-features --bin sunrise-client
+          for name in sunrise-server sunrise-prepare sunrise-client; do
+            bin="sunrise-src/target/${TARGET}/release/${name}"
+            test -x "${bin}"
+            file "${bin}"
+            if [[ "${TARGET}" == "x86_64-unknown-linux-gnu" && "${name}" == "sunrise-server" ]]; then
+              "${bin}" --version || true
+            fi
+            mkdir -p dist
+            cp "${bin}" "dist/${name}-${TARGET}"
+            chmod 0755 "dist/${name}-${TARGET}"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sunrise-server-${{ matrix.target }}
-          path: dist/sunrise-server-${{ matrix.target }}
+          path: |
+            dist/sunrise-server-${{ matrix.target }}
+            dist/sunrise-prepare-${{ matrix.target }}
+            dist/sunrise-client-${{ matrix.target }}
           if-no-files-found: error
 
   build-panel:
@@ -257,21 +272,37 @@ jobs:
           mkdir -p release stage
           for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             server_src="artifacts/sunrise-server-${target}"
+            prepare_src="artifacts/sunrise-prepare-${target}"
+            client_src="artifacts/sunrise-client-${target}"
             panel_src="artifacts/sunrise-panel-${target}"
             test -f "${server_src}"
+            test -f "${prepare_src}"
+            test -f "${client_src}"
             test -f "${panel_src}"
             cp "${server_src}" "release/sunrise-server-${target}"
+            cp "${prepare_src}" "release/sunrise-prepare-${target}"
+            cp "${client_src}" "release/sunrise-client-${target}"
             cp "${panel_src}" "release/sunrise-panel-${target}"
-            chmod 0755 "release/sunrise-server-${target}" "release/sunrise-panel-${target}"
+            chmod 0755 \
+              "release/sunrise-server-${target}" \
+              "release/sunrise-prepare-${target}" \
+              "release/sunrise-client-${target}" \
+              "release/sunrise-panel-${target}"
 
-            # Tarball layouts keep bin/sunrise-server and bin/sunrise-panel ready to unpack.
+            # Tarball layouts keep bin/sunrise-server, bin/sunrise-prepare,
+            # bin/sunrise-client and bin/sunrise-panel ready to unpack.
             rm -rf stage/server stage/panel
             mkdir -p stage/server/bin stage/panel/bin
             cp "${server_src}" stage/server/bin/sunrise-server
+            cp "${prepare_src}" stage/server/bin/sunrise-prepare
+            cp "${client_src}" stage/server/bin/sunrise-client
             cp profile/sunrise-server.toml stage/server/sunrise-server.toml
             cp profile/sunrise-mods.txt stage/server/sunrise-mods.txt
             cp catalog.json stage/server/catalog.json
-            chmod 0755 stage/server/bin/sunrise-server
+            chmod 0755 \
+              stage/server/bin/sunrise-server \
+              stage/server/bin/sunrise-prepare \
+              stage/server/bin/sunrise-client
             tar -czf "release/sunrise-server-${target}.tar.gz" -C stage/server .
 
             cp "${panel_src}" stage/panel/bin/sunrise-panel
