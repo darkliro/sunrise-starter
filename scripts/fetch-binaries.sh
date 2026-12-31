@@ -65,15 +65,46 @@ esac
 
 SERVER_ARCHIVE="sunrise-server-${TARGET}.tar.gz"
 PANEL_ASSET="sunrise-panel-${TARGET}"
+NATIVE_MOD_ID="sunrise_sdk_bridge"
+NATIVE_MOD_LINE="mod.${NATIVE_MOD_ID}:true"
+
+install_native_mod() {
+  local mod_id="$NATIVE_MOD_ID"
+  local mod_line="$NATIVE_MOD_LINE"
+  local src="$BIN_DIR/sunrise-native-mods/$mod_id"
+  if [[ ! -d "$src" ]]; then
+    return 0
+  fi
+  local install_dir data_dir
+  install_dir="$(cd "$BIN_DIR/.." 2>/dev/null && pwd -P || (mkdir -p "$(dirname "$BIN_DIR")" && cd "$(dirname "$BIN_DIR")" && pwd -P))"
+  data_dir="${SUNRISE_DATA:-$install_dir/data}"
+  mkdir -p "$data_dir/sunrise-native-mods"
+  rm -rf "$data_dir/sunrise-native-mods/$mod_id"
+  cp -a "$src" "$data_dir/sunrise-native-mods/$mod_id"
+  mkdir -p "$data_dir"
+  touch "$data_dir/sunrise-mods.txt"
+  if ! grep -qxF "$mod_line" "$data_dir/sunrise-mods.txt"; then
+    printf '%s\n' "$mod_line" >> "$data_dir/sunrise-mods.txt"
+  fi
+  local root_mods="$install_dir/sunrise-mods.txt"
+  if [[ -f "$root_mods" ]] && ! grep -qxF "$mod_line" "$root_mods"; then
+    printf '%s\n' "$mod_line" >> "$root_mods"
+  fi
+  echo "==> Installed native mod ${mod_id} into ${data_dir}/sunrise-native-mods and enabled it in ${data_dir}/sunrise-mods.txt"
+}
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "dry-run: would download ${SERVER_ARCHIVE} and ${PANEL_ASSET} from ${RELEASE_BASE_URL} into ${BIN_DIR}"
   echo "dry-run: would verify SHA-256 against SHA256SUMS.txt when available"
+  echo "dry-run: would install native mod ${NATIVE_MOD_ID} beside the binaries and into $(dirname "$BIN_DIR")/data/sunrise-native-mods, then enable ${NATIVE_MOD_LINE} in sunrise-mods.txt"
   exit 0
 fi
 
 if [[ -x "$BIN_DIR/sunrise-server" && -x "$BIN_DIR/sunrise-prepare" && \
-      -x "$BIN_DIR/sunrise-client" && -x "$BIN_DIR/sunrise-panel" ]]; then
+      -x "$BIN_DIR/sunrise-client" && -x "$BIN_DIR/sunrise-panel" && \
+      -f "$BIN_DIR/native-mods.json" && -f "$BIN_DIR/libsunrise_sdk_bridge.so" && \
+      -d "$BIN_DIR/sunrise-native-mods/$NATIVE_MOD_ID" ]]; then
+  install_native_mod
   exit 0
 fi
 
@@ -173,17 +204,34 @@ fetch_server_bundle() {
     return 0
   fi
 
-  mkdir -p "$BIN_DIR"
   local name
   for name in sunrise-server sunrise-prepare sunrise-client; do
     if [[ ! -f "$extract_dir/bin/$name" ]]; then
       echo "warning: ${SERVER_ARCHIVE} does not contain bin/${name}; skipping download" >&2
       return 0
     fi
-    install -m 0755 "$extract_dir/bin/$name" "$BIN_DIR/$name"
+  done
+
+  mkdir -p "$BIN_DIR"
+  # Install binaries, shared runtime/std libraries, native-mods.json and the
+  # sunrise-native-mods package folder beside each other as the loader expects.
+  cp -a "$extract_dir/bin/." "$BIN_DIR/"
+  for name in sunrise-server sunrise-prepare sunrise-client; do
+    chmod 0755 "$BIN_DIR/$name"
     echo "==> Installed ${BIN_DIR}/${name} (SHA-256 verified)"
   done
+  local lib
+  for lib in "$BIN_DIR"/lib*.so; do
+    if [[ -f "$lib" ]]; then
+      chmod 0755 "$lib"
+      echo "==> Installed ${lib} (SHA-256 verified)"
+    fi
+  done
+  if [[ -f "$BIN_DIR/native-mods.json" ]]; then
+    chmod 0644 "$BIN_DIR/native-mods.json"
+  fi
 }
 
 fetch_server_bundle
 fetch_one "sunrise-panel" "$PANEL_ASSET" "sunrise-panel"
+install_native_mod

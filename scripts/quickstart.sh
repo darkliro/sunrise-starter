@@ -8,7 +8,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 INSTALL_DIR="${SUNRISE_DIR:-/srv/sunrise}"
 PROFILE="${SUNRISE_PROFILE:-smp-core}"
 REMOTE="${SUNRISE_REMOTE:-none}"
-PANEL_PORT="${SUNRISE_PANEL_PORT:-8130}"
+PANEL_PORT="${SUNRISE_PANEL_PORT:-8080}"
 PAPER_DIR=""
 INSTALL_MODS=1
 START=1
@@ -24,7 +24,7 @@ Options:
   --dir DIR             Install directory (default: $SUNRISE_DIR or /srv/sunrise)
   --profile NAME        minimal | smp-core | full-43 (default: $SUNRISE_PROFILE or smp-core)
   --remote MODE         tailscale | playit | cloudflare | none (default: $SUNRISE_REMOTE or none)
-  --panel-port PORT     Local panel port (default: $SUNRISE_PANEL_PORT or 8130)
+  --panel-port PORT     Local panel port (default: $SUNRISE_PANEL_PORT or 8080)
   --paper DIR           Optional: migrate this Paper directory into <dir>/data first
   --no-install-mods     Skip downloading .smod files (manifest still generated)
   --no-start            Prepare files only; do not launch server/panel
@@ -159,7 +159,7 @@ fi
 
 if [[ ! -f "$INSTALL_DIR/panel.toml" ]]; then
   sed -e "s|/srv/sunrise|$INSTALL_DIR|g" \
-      -e "s|127.0.0.1:8130|127.0.0.1:$PANEL_PORT|g" \
+      -e "s|127.0.0.1:8080|127.0.0.1:$PANEL_PORT|g" \
       "$REPO_ROOT/panel.toml.example" > "$INSTALL_DIR/panel.toml"
   chmod 0600 "$INSTALL_DIR/panel.toml"
   echo "==> Wrote $INSTALL_DIR/panel.toml (edit public_origin and paths before exposing it)"

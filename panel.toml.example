@@ -6,12 +6,13 @@
 #   - Bearer tokens are read-only and issued locally:
 #       sunrise-panel token issue --read-only --name admin --data-dir data/panel
 #     Never expose the panel on a public interface; keep it on loopback behind
-#     Tailscale Serve (`tailscale serve --bg 8130`) or a tailnet address.
+#     Tailscale Serve (`tailscale serve --bg 8080`) or a tailnet address.
 #
 # Relative paths below resolve relative to this panel.toml file. The default
 # layout matches /srv/sunrise (quickstart.sh) and the Docker Compose mounts.
 
-bind = "127.0.0.1:8130"
+# 8080 avoids the mini-panel embedded in sunrise-server on 8130.
+bind = "127.0.0.1:8080"
 data_dir = "/srv/sunrise/data/panel"
 dev_mode = false
 
@@ -48,8 +49,12 @@ resourcepack_external_hosts = []
 # crash_dir = "/srv/sunrise/crash-reports"
 
 # The local SMP server managed by the panel (supervisor argv: --dir <dir> run).
+# The panel auto-discovers the live API/token in <dir>/.sunrise/api.json; set
+# api_token_file only if you need to override that token explicitly.
 [[servers]]
 id = "smp-main"
 name = "Sunrise SMP"
 dir = "/srv/sunrise/data"
+binary = "/srv/sunrise/bin/sunrise-server"
 port = 25565
+# api_token_file = "/srv/sunrise/data/.sunrise/api.json"

@@ -8,7 +8,7 @@ if [[ -z "$MODE" || "$MODE" == "-h" || "$MODE" == "--help" ]]; then
 Usage: scripts/setup-remote.sh <tailscale|playit|cloudflare> [options]
 
 Options:
-  --panel-port PORT   Local sunrise-panel port (default: 8130)
+  --panel-port PORT   Local sunrise-panel port (default: 8080)
   --mc-port PORT      Local Minecraft port (default: 25565)
   --run               Apply non-interactive config (Tailscale Serve); otherwise print steps
 EOF
@@ -16,7 +16,7 @@ EOF
 fi
 shift || true
 
-PANEL_PORT=8130
+PANEL_PORT=8080
 MC_PORT=25565
 RUN=0
 while [[ $# -gt 0 ]]; do

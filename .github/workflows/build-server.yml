@@ -35,9 +35,9 @@ env:
   SUNRISE_SERVER_REPO: sunrise-org/sunrise
   SUNRISE_SERVER_COMMIT: 2e72a24a7af396ec5b283b727dcf5942c5398c6c
   SUNRISE_PANEL_REPO: darkliro/sunrise-panel
-  SUNRISE_PANEL_COMMIT: 2bd8029b3cbd0dd2a6e30a92ceaf943b262ce55f
+  SUNRISE_PANEL_COMMIT: de7dcd6e60574235b3f7f9080c87941eedc799db
   SUNRISE_SDK_BRIDGE_REPO: darkliro/sunrise-sdk-bridge
-  SUNRISE_SDK_BRIDGE_COMMIT: c0b34025ceb3f600b7d53963fe9b15e48b016afa
+  SUNRISE_SDK_BRIDGE_COMMIT: a3ee507e3c7f01263d14a9b73f7a79bb71096b19
   SUNRISE_MANIFEST: sunrise-server.toml
 
 jobs:
@@ -96,16 +96,25 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    env:
+      SUNRISE_GAME_BUILD_ID: local
     strategy:
       fail-fast: false
       matrix:
         target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: ${{ env.SUNRISE_SERVER_REPO }}
           ref: ${{ env.SUNRISE_SERVER_COMMIT }}
           path: sunrise-src
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.SUNRISE_SDK_BRIDGE_REPO }}
+          ref: ${{ env.SUNRISE_SDK_BRIDGE_COMMIT }}
+          path: bridge-src
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -147,10 +156,14 @@ jobs:
             -p sunrise-prepare --bin sunrise-prepare
           # The `sunrise-client` binary lives in the `sunrise-game` package; without
           # default features it builds the dedicated-server engine (no GUI/audio).
-          cargo build --release --locked \
+          # Native mods share the game's dynamic Rust std, so link std dynamically.
+          cargo rustc --release --locked \
             --manifest-path sunrise-src/Cargo.toml \
             --target "${TARGET}" \
-            -p sunrise-game --no-default-features --bin sunrise-client
+            -p sunrise-game --no-default-features --bin sunrise-client -- \
+            -C prefer-dynamic \
+            -C 'link-arg=-Wl,--disable-new-dtags' \
+            -C 'link-arg=-Wl,-rpath,$ORIGIN'
           for name in sunrise-server sunrise-prepare sunrise-client; do
             bin="sunrise-src/target/${TARGET}/release/${name}"
             test -x "${bin}"
@@ -162,6 +175,21 @@ jobs:
             cp "${bin}" "dist/${name}-${TARGET}"
             chmod 0755 "dist/${name}-${TARGET}"
           done
+      - name: Build sunrise-sdk-bridge native mod
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rm -rf dist/native-mod
+          bash scripts/build-sdk-bridge-mod.sh \
+            --bridge-dir bridge-src \
+            --sunrise-dir sunrise-src \
+            --target "${TARGET}" \
+            --out dist/native-mod \
+            --commit "${SUNRISE_SDK_BRIDGE_COMMIT}"
+          tar -czf "dist/sunrise-sdk-bridge-${TARGET}.tar.gz" -C dist/native-mod .
+          tar -tzf "dist/sunrise-sdk-bridge-${TARGET}.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sunrise-server-${{ matrix.target }}
@@ -169,6 +197,7 @@ jobs:
             dist/sunrise-server-${{ matrix.target }}
             dist/sunrise-prepare-${{ matrix.target }}
             dist/sunrise-client-${{ matrix.target }}
+            dist/sunrise-sdk-bridge-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
   build-panel:
@@ -275,10 +304,12 @@ jobs:
             prepare_src="artifacts/sunrise-prepare-${target}"
             client_src="artifacts/sunrise-client-${target}"
             panel_src="artifacts/sunrise-panel-${target}"
+            bridge_archive="artifacts/sunrise-sdk-bridge-${target}.tar.gz"
             test -f "${server_src}"
             test -f "${prepare_src}"
             test -f "${client_src}"
             test -f "${panel_src}"
+            test -f "${bridge_archive}"
             cp "${server_src}" "release/sunrise-server-${target}"
             cp "${prepare_src}" "release/sunrise-prepare-${target}"
             cp "${client_src}" "release/sunrise-client-${target}"
@@ -291,18 +322,28 @@ jobs:
 
             # Tarball layouts keep bin/sunrise-server, bin/sunrise-prepare,
             # bin/sunrise-client and bin/sunrise-panel ready to unpack.
-            rm -rf stage/server stage/panel
-            mkdir -p stage/server/bin stage/panel/bin
+            rm -rf stage/server stage/panel stage/native-mod
+            mkdir -p stage/server/bin stage/panel/bin stage/native-mod
             cp "${server_src}" stage/server/bin/sunrise-server
             cp "${prepare_src}" stage/server/bin/sunrise-prepare
             cp "${client_src}" stage/server/bin/sunrise-client
+            tar -xzf "${bridge_archive}" -C stage/native-mod
+            cp stage/native-mod/libsunrise_sdk_bridge.so stage/server/bin/libsunrise_sdk_bridge.so
+            cp stage/native-mod/libstd-*.so stage/server/bin/
+            cp stage/native-mod/native-mods.json stage/server/bin/native-mods.json
+            cp -a stage/native-mod/sunrise-native-mods stage/server/bin/sunrise-native-mods
             cp profile/sunrise-server.toml stage/server/sunrise-server.toml
             cp profile/sunrise-mods.txt stage/server/sunrise-mods.txt
+            if ! grep -qx 'mod.sunrise_sdk_bridge:true' stage/server/sunrise-mods.txt; then
+              printf 'mod.sunrise_sdk_bridge:true\n' >> stage/server/sunrise-mods.txt
+            fi
             cp catalog.json stage/server/catalog.json
             chmod 0755 \
               stage/server/bin/sunrise-server \
               stage/server/bin/sunrise-prepare \
-              stage/server/bin/sunrise-client
+              stage/server/bin/sunrise-client \
+              stage/server/bin/libsunrise_sdk_bridge.so \
+              stage/server/bin/libstd-*.so
             tar -czf "release/sunrise-server-${target}.tar.gz" -C stage/server .
 
             cp "${panel_src}" stage/panel/bin/sunrise-panel
