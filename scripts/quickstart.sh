@@ -200,6 +200,9 @@ if [[ -z "\$SERVER_BIN" ]]; then
   echo "sunrise-server not found; prebuilt download from https://github.com/darkliro/sunrise-starter/releases/latest/download unavailable. Build it with docker compose or GitHub Actions and place it in \$DIR/bin or on PATH" >&2
   exit 127
 fi
+if [[ ! -f "\$DIR/data/server.toml" ]]; then
+  "\$SERVER_BIN" --dir "\$DIR/data" init
+fi
 exec "\$SERVER_BIN" --dir "\$DIR/data" run
 EOF
 chmod 0755 "$INSTALL_DIR/start-sunrise.sh"
